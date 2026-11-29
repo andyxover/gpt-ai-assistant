@@ -22,7 +22,10 @@ const call = async (c: Client, name: string, args: Record<string, unknown> = {})
 };
 
 test('end to end over MCP: roles, writes and audit trail', async () => {
-  const cfo = await connect('cfo');
+  const clients: Client[] = [];
+  const open = async (u: string) => { const c = await connect(u); clients.push(c); return c; };
+  try {
+  const cfo = await open('cfo');
   const tools = (await cfo.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(tools, ['close_daily_brief', 'close_get_calendar', 'close_get_matrix', 'close_list_delays', 'close_open_period', 'close_review', 'close_update_step', 'whoami']);
 
@@ -35,7 +38,7 @@ test('end to end over MCP: roles, writes and audit trail', async () => {
   assert.equal((await call(cfo, 'close_get_matrix', {period: '2026-13'})).error, true); // schema rejects a bad month
 
   // a cinema accountant reports progress for their own cinema only
-  const a3 = await connect('acct.c03');
+  const a3 = await open('acct.c03');
   assert.match((await call(a3, 'whoami')).text, /可查看：C03/);
   const ok = await call(a3, 'close_update_step', {period: '2026-11', cinema_id: 'C03', step_id: 'S1', status: 'done', done_on: '2026-11-25'});
   assert.match(ok.text, /not_started → done（完成日 2026-11-25）/);
@@ -49,7 +52,7 @@ test('end to end over MCP: roles, writes and audit trail', async () => {
   assert.doesNotMatch(mine.text, /影城 04/);
 
   // executives can read but not write
-  const gm = await connect('gm');
+  const gm = await open('gm');
   assert.equal((await call(gm, 'close_update_step', {period: '2026-11', cinema_id: 'C03', step_id: 'S2', status: 'done'})).error, true);
   assert.equal((await call(gm, 'close_review', {period: '2026-11', as_of: '2026-12-02'})).error, false);
 
@@ -61,12 +64,14 @@ test('end to end over MCP: roles, writes and audit trail', async () => {
 
   // every write and every refusal is in the audit trail with the real identity
   const log = readFileSync(join(dataDir, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.ok(log.some((e) => e.tool === 'close_open_period' && e.user === 'cfo' && e.ok));
-  assert.ok(log.some((e) => e.tool === 'close_update_step' && e.user === 'acct.c03' && e.ok));
-  assert.ok(log.some((e) => e.tool === 'close_update_step' && e.user === 'acct.c03' && !e.ok && /C04/.test(e.error)));
-  assert.ok(log.some((e) => e.tool === 'close_update_step' && e.user === 'gm' && !e.ok));
+  assert.ok(log.some((e) => e.tool === 'mcp:close_open_period' && e.user === 'cfo' && e.ok));
+  assert.ok(log.some((e) => e.tool === 'mcp:close_update_step' && e.user === 'acct.c03' && e.ok));
+  assert.ok(log.some((e) => e.tool === 'mcp:close_update_step' && e.user === 'acct.c03' && !e.ok && /C04/.test(e.error)));
+  assert.ok(log.some((e) => e.tool === 'mcp:close_update_step' && e.user === 'gm' && !e.ok));
 
-  await Promise.all([cfo.close(), a3.close(), gm.close()]);
+  } finally {
+    await Promise.all(clients.map((c) => c.close())); // never leave server processes behind, even on failure
+  }
 });
 
 test('the server refuses to start without an identity', async () => {

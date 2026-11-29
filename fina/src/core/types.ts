@@ -1,0 +1,30 @@
+export type Channel = 'email' | 'telegram' | 'line';
+
+export interface Attachment { filename: string; mime: string; size: number; /** path under the inbox directory once stored */ path?: string; data?: Buffer }
+
+/** One message from a person, normalized across channels. */
+export interface Inbound {
+  channel: Channel;
+  /** channel-unique id, used to drop duplicates (LINE redelivery, IMAP re-reads, Telegram retries) */
+  messageId: string;
+  /** who sent it on that channel: email address, Telegram user id, LINE user id */
+  senderKey: string;
+  /** false when the channel could not confirm the sender really is `senderKey` (e.g. email failing DMARC) */
+  senderVerified: boolean;
+  senderLabel?: string;
+  text: string;
+  subject?: string;
+  attachments: Attachment[];
+  receivedAt: string;
+  /** opaque handle the channel needs to reply (reply token, chat id, message headers) */
+  replyRef: unknown;
+}
+
+export interface Outbound { text: string; subject?: string }
+
+export interface ChannelAdapter {
+  name: Channel;
+  send(to: Inbound, msg: Outbound): Promise<void>;
+  /** best-effort "Fina is typing" signal */
+  typing?(to: Inbound): Promise<void>;
+}
