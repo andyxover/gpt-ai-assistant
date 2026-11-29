@@ -1,0 +1,23 @@
+[Unit]
+Description=Fina accounting assistant (message gateway)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=fina
+Group=fina
+WorkingDirectory=/opt/fina/fina
+ExecStart=/opt/fina/fina/node_modules/.bin/tsx --env-file-if-exists=.env src/gateway.ts
+# Keep the health/webhook port private. Remove this line if LINE webhooks must reach it.
+Environment=HOST=127.0.0.1
+Restart=always
+RestartSec=5
+# Fina only needs to write her own data folder.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/fina/fina/data
+
+[Install]
+WantedBy=multi-user.target

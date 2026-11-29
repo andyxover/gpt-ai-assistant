@@ -117,6 +117,28 @@ npm run gateway
 - `config/org.json`：影城名稱、人員與角色都是代稱；`holidays` 只填了兩個固定假日，須依人事行政總處公告的辦公日曆表補齊，含補班日。
 - `config/close-calendar.json`：九個步驟、負責人與上游依賴是示範，待第 1 週訪談後由財務長定案。
 
+## 部署到雲端主機
+
+一台最小規格的 Ubuntu 22.04／24.04 主機即可。Telegram 與 Email 都是 Fina 主動連出去，主機不需要開任何對外連接埠（SSH 除外）。
+
+```bash
+# 在主機上，以 root 執行
+curl -fsSL https://raw.githubusercontent.com/andyxover/gpt-ai-assistant/ccr-d7ccbed8-29w8fd/fina/deploy/install.sh | bash
+```
+
+安裝內容：Node.js 22、程式碼放在 `/opt/fina`、專用的無登入帳號 `fina`、開機自動啟動且當掉會自動重啟的 systemd 服務，以及 `fina` 指令：
+
+| 指令 | 作用 |
+|---|---|
+| `fina doctor` | 檢查金鑰、信箱、管道 |
+| `fina start`／`stop`／`restart`／`status` | 控制服務 |
+| `fina logs` | 即時看她在做什麼 |
+| `fina admin pair cfo` 等 | 與本機的 `npm run admin --` 相同 |
+| `fina update` | 拉最新程式並重啟（不動 `.env` 與 `data/`） |
+| `fina backup` | 把資料與金鑰打包到 `/root` |
+
+金鑰放在主機上的 `/opt/fina/fina/.env`（權限 600，只有服務帳號讀得到）。**同一組 Telegram token 與信箱同時間只能有一個閘道在跑**，搬到主機前先把自己電腦上的關掉。
+
 ## 還沒做的事
 
 - **附件的處理流程**：Fina 讀得到檔案，但還沒有「收到某類文件就做某件事」的流程（例如收到銀行對帳單就自動比對）。

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Day-to-day commands for the Fina service. Run as root on the server.
+set -euo pipefail
+APP=/opt/fina/fina
+as_fina() { (cd "$APP" && runuser -u fina -- "$@"); }
+# Files copied in as root (keys, data) must belong to the service account, and the keys must stay private.
+perms() { chown -R fina:fina "$APP/data" "$APP/.env" 2>/dev/null || true; chmod 600 "$APP/.env" 2>/dev/null || true; }
+case "${1:-}" in start|restart|doctor|admin|demo) perms ;; esac
+case "${1:-help}" in
+  start|stop|restart) systemctl "$1" fina; [ "$1" = stop ] || { sleep 2; systemctl --no-pager --lines=8 status fina || true; } ;;
+  status)  systemctl --no-pager --lines=15 status fina || true ;;
+  logs)    journalctl -u fina -f -n "${2:-50}" ;;
+  doctor)  shift; as_fina npm run --silent doctor -- "$@" ;;
+  admin)   shift; as_fina npm run --silent admin -- "$@" ;;
+  demo)    as_fina npm run --silent demo ;;
+  update)  bash "$APP/deploy/install.sh" ;;
+  backup)  f="/root/fina-backup-$(date +%Y%m%d-%H%M%S).tgz"; tar -czf "$f" -C "$APP" data .env; chmod 600 "$f"; echo "Saved $f (contains keys: keep it private)" ;;
+  *) cat <<'MSG'
+fina start | stop | restart | status
+fina logs [lines]          follow what she is doing
+fina doctor                check keys, mailbox and channels
+fina admin pair <userId>   issue a chat pairing code
+fina admin link email <address> <userId>
+fina admin outbox | approve all | cancel <id> | retry
+fina demo                  load sample month-end data
+fina update                pull the latest code and restart
+fina backup                save data and keys to /root
+MSG
+  ;;
+esac
