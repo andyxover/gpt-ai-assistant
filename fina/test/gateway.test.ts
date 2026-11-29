@@ -49,7 +49,7 @@ const tgUpdate = (id: number, from: number, extra: object) => ({update_id: id, m
 test('Telegram: unknown account is asked to pair, pairs with a one-time code, then gets answers with its own permissions', async () => {
   const api = fakeHttp({png1: Buffer.from('PNGDATA'), xls1: Buffer.from('XLS')});
   const tg = new Telegram('TOKEN', api.http);
-  const model = fakeModel([use('close_update_step', {period: '2026-11', cinema_id: 'C03', step_id: 'S1', status: 'done', done_on: '2026-11-25'}), say('好的，影城 03 的 S1 已標記完成。'), use('close_update_step', {period: '2026-11', cinema_id: 'C04', step_id: 'S1', status: 'done'}), say('你沒有更新影城 04 的權限。'), say('收到一張圖片和一個 Excel 檔，Excel 我目前讀不了，已存檔。')]);
+  const model = fakeModel([use('close_update_step', {period: '2026-11', cinema_id: 'C03', step_id: 'S1', status: 'done', done_on: '2026-11-25'}), say('好的，影城 03 的 S1 已標記完成。'), use('close_update_step', {period: '2026-11', cinema_id: 'C04', step_id: 'S1', status: 'done'}), say('你沒有更新影城 04 的權限。'), say('收到一張圖片和一個 Excel 檔，Excel 檔打不開，已存檔。')]);
   const deps = {org, cal, model, adapters: {telegram: tg}};
   const send = async (id: number, extra: object) => handle(deps, (await tg.toInbound(tgUpdate(id, 555, extra) as any))!);
 
@@ -88,7 +88,7 @@ test('Telegram: unknown account is asked to pair, pairs with a one-time code, th
   const last = model.calls.at(-1).messages.at(-1).content;
   assert.equal(last.filter((b: any) => b.type === 'image').length, 1);
   assert.match(last.at(-1).text, /明細\.xlsx/);
-  assert.match(last.at(-1).text, /無法讀取內容/);
+  assert.match(last.at(-1).text, /讀不到內容：檔案無法解析/);
   const day = readdirSync(join(DATA, 'inbox'))[0];
   const stored = readdirSync(join(DATA, 'inbox', day)).filter((d) => d.startsWith('telegram-555_7'));
   assert.equal(stored.length, 1);

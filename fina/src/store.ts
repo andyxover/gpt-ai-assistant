@@ -1,4 +1,4 @@
-import {appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {CloseCalendar, Org, Period} from './types.js';
@@ -17,6 +17,12 @@ export function loadPeriod(period: string): Period | undefined {
   const f = periodFile(period);
   return existsSync(f) ? readJson<Period>(f) : undefined;
 }
+/** Every period that has a tracking sheet, oldest first. */
+export function listPeriods(): string[] {
+  return existsSync(DATA_DIR) ? readdirSync(DATA_DIR).map((f) => f.match(/^close-(\d{4}-\d{2})\.json$/)?.[1]).filter((x): x is string => !!x).sort() : [];
+}
+export interface NotifyConfig { approval: 'required' | 'auto'; approverRoles: string[]; channelPreference: string[]; daily: {time: string; roles: string[]}; redAlert: {roles: string[]} }
+export const loadNotifyConfig = (): NotifyConfig => readJson<NotifyConfig>(join(CONFIG_DIR, 'notifications.json'));
 export function savePeriod(p: Period): void {
   mkdirSync(DATA_DIR, {recursive: true});
   const f = periodFile(p.period);

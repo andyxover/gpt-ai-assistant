@@ -7,7 +7,8 @@ import {Email, parseEmail} from './channels/email.js';
 import {Line, verifySignature} from './channels/line.js';
 import {Telegram} from './channels/telegram.js';
 import {type Deps, handle} from './core/router.js';
-import {loadCalendar, loadOrg} from './store.js';
+import {type NotifyDeps, flush, tick} from './notify.js';
+import {loadCalendar, loadNotifyConfig, loadOrg} from './store.js';
 
 const env = process.env;
 const log = (s: string) => console.log(`${new Date().toISOString()} ${s}`);
@@ -82,5 +83,11 @@ createServer((req, res) => {
   }
   res.writeHead(404); res.end();
 }).listen(port, () => log(`Fina gateway listening on :${port}｜channels: ${started.join(', ') || 'none configured'}`));
+
+// Outgoing messages: draft the daily tracking once a day, send whatever has been approved.
+const notify: NotifyDeps = {org: deps.org, cal: deps.cal, cfg: loadNotifyConfig(), adapters: deps.adapters, log};
+deps.onAnswered = () => void flush(notify).catch((e) => log(`[outbox] flush failed: ${e}`)); // an approval given in chat goes out right away
+if (env.FINA_OUTBOUND !== 'off') setInterval(() => void tick(notify).catch((e) => log(`[outbox] tick failed: ${e}`)), 60_000);
+log(`Outgoing messages: ${env.FINA_OUTBOUND === 'off' ? 'off' : `daily at ${notify.cfg.daily.time} Taipei on working days, approval ${notify.cfg.approval}`}`);
 
 if (!started.length) log('No channel credentials found. Set TELEGRAM_BOT_TOKEN, LINE_* or EMAIL_* (see .env.example).');

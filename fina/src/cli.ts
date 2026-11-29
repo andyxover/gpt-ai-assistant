@@ -1,3 +1,4 @@
+import {pathToFileURL} from 'node:url';
 import {addWorkdays, todayISO} from './calendar.js';
 import {dueDate, newPeriod, updateStep} from './close.js';
 import {dailyText, matrixText, reviewText} from './report.js';
@@ -28,7 +29,10 @@ export function seedDemo(o: Org, c: CloseCalendar, per: string, asOf: string, fu
   return p;
 }
 
-if (cmd === 'demo') {
+const direct = import.meta.url === pathToFileURL(process.argv[1] ?? '').href; // only act when run as a command, not when imported
+if (!direct) {
+  // imported for seedDemo
+} else if (cmd === 'demo') {
   const asOf = asOfArg ?? '2026-12-03';
   const p = seedDemo(org, cal, period, asOf);
   savePeriod(p);

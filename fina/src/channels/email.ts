@@ -56,4 +56,7 @@ export class Email implements ChannelAdapter {
     const subject = msg.subject ? (/^re:/i.test(msg.subject) ? msg.subject : `Re: ${msg.subject}`) : 'Fina 的回覆';
     await this.mailer.sendMail({from: `"${this.displayName}" <${this.self}>`, to: ref.to, subject, text: msg.text, inReplyTo: ref.messageId, references: ref.references, headers: {'Auto-Submitted': 'auto-replied'}});
   }
+  async push(address: string, msg: Outbound): Promise<void> {
+    await this.mailer.sendMail({from: `"${this.displayName}" <${this.self}>`, to: address, subject: msg.subject ?? 'Fina 的訊息', text: msg.text, headers: {'Auto-Submitted': 'auto-generated'}});
+  }
 }

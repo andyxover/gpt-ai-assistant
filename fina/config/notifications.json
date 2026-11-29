@@ -1,0 +1,7 @@
+{
+  "approval": "required",
+  "approverRoles": ["cfo"],
+  "channelPreference": ["telegram", "line", "email"],
+  "daily": {"time": "09:00", "roles": ["cfo", "hq_accounting"]},
+  "redAlert": {"roles": ["cfo", "executive"]}
+}

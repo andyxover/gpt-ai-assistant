@@ -8,7 +8,7 @@ import {redeemCode, resolveUser} from './identity.js';
 import {firstTime, store} from './inbox.js';
 import type {ChannelAdapter, Inbound} from './types.js';
 
-export interface Deps { org: Org; cal: CloseCalendar; model: ModelClient; adapters: Partial<Record<Inbound['channel'], ChannelAdapter>>; log?: (line: string) => void }
+export interface Deps { org: Org; cal: CloseCalendar; model: ModelClient; adapters: Partial<Record<Inbound['channel'], ChannelAdapter>>; log?: (line: string) => void; /** runs after each answered message */ onAnswered?: () => void }
 export type Outcome = 'duplicate' | 'unverified' | 'paired' | 'unknown' | 'answered' | 'failed';
 
 const queues = new Map<string, Promise<unknown>>();
@@ -58,6 +58,7 @@ export async function handle(deps: Deps, msg: Inbound): Promise<Outcome> {
       const files = saved.length ? `\n[附件：${saved.map((a) => a.filename).join('、')}]` : '';
       remember(who.id, {role: 'user', text: `${msg.subject ? `主旨：${msg.subject}\n` : ''}${msg.text}${files}`, at: msg.receivedAt, channel: msg.channel}, {role: 'assistant', text: out.text, at: new Date().toISOString(), channel: msg.channel});
       logInteraction({at: msg.receivedAt, channel: msg.channel, user: who.id, attachments: saved.length, tools: out.toolsUsed, stop: out.stop, ms: Date.now() - started});
+      deps.onAnswered?.();
       return 'answered';
     } catch (e) {
       const err = e instanceof Error ? e.message : String(e);

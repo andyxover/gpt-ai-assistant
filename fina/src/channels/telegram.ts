@@ -45,6 +45,11 @@ export class Telegram implements ChannelAdapter {
   async send(to: Inbound, msg: {text: string}): Promise<void> {
     for (const part of chunk(msg.text, 4000)) await this.call('sendMessage', {chat_id: to.replyRef, text: part});
   }
+  async push(address: string, msg: {text: string}): Promise<void> {
+    for (const part of chunk(msg.text, 4000)) await this.call('sendMessage', {chat_id: Number(address), text: part});
+  }
+  /** Identify the bot; used by the setup check. */
+  me(): Promise<{username: string; first_name: string}> { return this.call('getMe', {}); }
   async typing(to: Inbound): Promise<void> { await this.call('sendChatAction', {chat_id: to.replyRef, action: 'typing'}); }
 
   /** Long polling: needs no public URL, so the service can run from any machine with outbound internet. */

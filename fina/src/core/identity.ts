@@ -27,6 +27,11 @@ export function resolveUser(org: Org, channel: Channel, senderKey: string): User
   const id = load().links[key(channel, senderKey)];
   return id ? org.users.find((u) => u.id === id) : undefined;
 }
+/** Every channel address linked to a person, e.g. [{channel: 'telegram', address: '555'}]. */
+export function addressesFor(userId: string): {channel: Channel; address: string}[] {
+  return Object.entries(load().links).filter(([, id]) => id === userId).map(([k]) => ({channel: k.slice(0, k.indexOf(':')) as Channel, address: k.slice(k.indexOf(':') + 1)}));
+}
+export const linkCount = (): number => Object.keys(load().links).length;
 export function link(org: Org, channel: Channel, senderKey: string, userId: string): void {
   if (!org.users.some((u) => u.id === userId)) throw new Error(`找不到使用者：${userId}`);
   const l = load();

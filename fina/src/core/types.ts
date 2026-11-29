@@ -1,4 +1,4 @@
-export type Channel = 'email' | 'telegram' | 'line';
+export type Channel = 'email' | 'telegram' | 'line' | 'local';
 
 export interface Attachment { filename: string; mime: string; size: number; /** path under the inbox directory once stored */ path?: string; data?: Buffer }
 
@@ -25,6 +25,8 @@ export interface Outbound { text: string; subject?: string }
 export interface ChannelAdapter {
   name: Channel;
   send(to: Inbound, msg: Outbound): Promise<void>;
+  /** start a message to a known address on this channel (email address, Telegram chat id, LINE user id) */
+  push?(address: string, msg: Outbound): Promise<void>;
   /** best-effort "Fina is typing" signal */
   typing?(to: Inbound): Promise<void>;
 }

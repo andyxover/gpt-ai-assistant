@@ -52,6 +52,16 @@ export class Line implements ChannelAdapter {
     const r = await this.http('https://api.line.me/v2/bot/message/push', {method: 'POST', headers: this.headers(), body: JSON.stringify({to: ref.userId, messages})});
     if (!r.ok) throw new Error(`line push failed: ${r.status} ${await r.text()}`);
   }
+  async push(address: string, msg: {text: string}): Promise<void> {
+    const r = await this.http('https://api.line.me/v2/bot/message/push', {method: 'POST', headers: this.headers(), body: JSON.stringify({to: address, messages: chunk(msg.text, 4900).slice(0, 5).map((text) => ({type: 'text', text}))})});
+    if (!r.ok) throw new Error(`line push failed: ${r.status} ${await r.text()}`);
+  }
+  /** Identify the official account; used by the setup check. */
+  async me(): Promise<{displayName: string; basicId: string}> {
+    const r = await this.http('https://api.line.me/v2/bot/info', {headers: this.headers()});
+    if (!r.ok) throw new Error(`line info failed: ${r.status} ${await r.text()}`);
+    return (await r.json()) as {displayName: string; basicId: string};
+  }
   async typing(to: Inbound): Promise<void> {
     const ref = to.replyRef as {userId: string};
     await this.http('https://api.line.me/v2/bot/chat/loading/start', {method: 'POST', headers: this.headers(), body: JSON.stringify({chatId: ref.userId, loadingSeconds: 30})});
