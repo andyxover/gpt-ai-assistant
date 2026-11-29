@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "fina-close": {
+      "command": "npx",
+      "args": ["tsx", "C:/fina/src/server.ts"],
+      "env": {
+        "FINA_USER": "cfo",
+        "FINA_DATA_DIR": "C:/fina-data",
+        "FINA_CONFIG_DIR": "C:/fina/config"
+      }
+    }
+  }
+}

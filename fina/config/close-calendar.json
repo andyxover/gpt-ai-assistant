@@ -1,0 +1,82 @@
+{
+  "_note": "示範結帳日曆（D-3 到 D+5，以工作天計；D0 為當月最後一個工作天）。步驟、負責人與上游依賴請於訪談後由財務長定案。",
+  "steps": [
+    {
+      "id": "S1",
+      "offset": -3,
+      "name": "預估入帳與應計盤點",
+      "ownerRole": "影城會計",
+      "dependsOn": []
+    },
+    {
+      "id": "S2",
+      "offset": -2,
+      "name": "販賣部存貨盤點",
+      "ownerRole": "影城店務",
+      "dependsOn": []
+    },
+    {
+      "id": "S3",
+      "offset": -1,
+      "name": "應付帳款截止",
+      "ownerRole": "影城會計",
+      "dependsOn": [
+        "S1"
+      ]
+    },
+    {
+      "id": "S4",
+      "offset": 0,
+      "name": "營收截止（Vista 日結）",
+      "ownerRole": "影城會計",
+      "dependsOn": []
+    },
+    {
+      "id": "S5",
+      "offset": 1,
+      "name": "營收對帳（銀行／信用卡／行動支付／電子發票）",
+      "ownerRole": "影城會計",
+      "dependsOn": [
+        "S4"
+      ]
+    },
+    {
+      "id": "S6",
+      "offset": 2,
+      "name": "應計與調整分錄",
+      "ownerRole": "影城會計",
+      "dependsOn": [
+        "S3",
+        "S5"
+      ]
+    },
+    {
+      "id": "S7",
+      "offset": 3,
+      "name": "內部往來核對",
+      "ownerRole": "總部會計",
+      "dependsOn": [
+        "S6"
+      ]
+    },
+    {
+      "id": "S8",
+      "offset": 4,
+      "name": "試算平衡與科目檢查",
+      "ownerRole": "影城會計",
+      "dependsOn": [
+        "S6",
+        "S7"
+      ]
+    },
+    {
+      "id": "S9",
+      "offset": 5,
+      "name": "交件與關帳",
+      "ownerRole": "總部會計",
+      "dependsOn": [
+        "S8"
+      ]
+    }
+  ]
+}

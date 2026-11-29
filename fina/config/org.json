@@ -1,0 +1,201 @@
+{
+  "_note": "示範設定。影城名稱、人員請於導入第 1 週訪談後替換為實際資料。holidays 僅填入兩個固定國定假日作為示範，上線前必須依行政院人事行政總處公告的辦公日曆表補齊（含補班日 makeupWorkdays）。",
+  "name": "示範影城集團",
+  "cinemas": [
+    {
+      "id": "C01",
+      "name": "影城 01"
+    },
+    {
+      "id": "C02",
+      "name": "影城 02"
+    },
+    {
+      "id": "C03",
+      "name": "影城 03"
+    },
+    {
+      "id": "C04",
+      "name": "影城 04"
+    },
+    {
+      "id": "C05",
+      "name": "影城 05"
+    },
+    {
+      "id": "C06",
+      "name": "影城 06"
+    },
+    {
+      "id": "C07",
+      "name": "影城 07"
+    },
+    {
+      "id": "C08",
+      "name": "影城 08"
+    },
+    {
+      "id": "C09",
+      "name": "影城 09"
+    },
+    {
+      "id": "C10",
+      "name": "影城 10"
+    },
+    {
+      "id": "C11",
+      "name": "影城 11"
+    },
+    {
+      "id": "C12",
+      "name": "影城 12"
+    },
+    {
+      "id": "C13",
+      "name": "影城 13"
+    },
+    {
+      "id": "C14",
+      "name": "影城 14"
+    }
+  ],
+  "users": [
+    {
+      "id": "cfo",
+      "name": "財務長",
+      "role": "cfo"
+    },
+    {
+      "id": "gm",
+      "name": "總經理",
+      "role": "executive"
+    },
+    {
+      "id": "hq.acct1",
+      "name": "總部會計 A",
+      "role": "hq_accounting"
+    },
+    {
+      "id": "hq.acct2",
+      "name": "總部會計 B",
+      "role": "hq_accounting"
+    },
+    {
+      "id": "acct.c01",
+      "name": "影城 01 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C01"
+      ]
+    },
+    {
+      "id": "acct.c02",
+      "name": "影城 02 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C02"
+      ]
+    },
+    {
+      "id": "acct.c03",
+      "name": "影城 03 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C03"
+      ]
+    },
+    {
+      "id": "acct.c04",
+      "name": "影城 04 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C04"
+      ]
+    },
+    {
+      "id": "acct.c05",
+      "name": "影城 05 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C05"
+      ]
+    },
+    {
+      "id": "acct.c06",
+      "name": "影城 06 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C06"
+      ]
+    },
+    {
+      "id": "acct.c07",
+      "name": "影城 07 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C07"
+      ]
+    },
+    {
+      "id": "acct.c08",
+      "name": "影城 08 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C08"
+      ]
+    },
+    {
+      "id": "acct.c09",
+      "name": "影城 09 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C09"
+      ]
+    },
+    {
+      "id": "acct.c10",
+      "name": "影城 10 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C10"
+      ]
+    },
+    {
+      "id": "acct.c11",
+      "name": "影城 11 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C11"
+      ]
+    },
+    {
+      "id": "acct.c12",
+      "name": "影城 12 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C12"
+      ]
+    },
+    {
+      "id": "acct.c13",
+      "name": "影城 13 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C13"
+      ]
+    },
+    {
+      "id": "acct.c14",
+      "name": "影城 14 會計",
+      "role": "cinema_accounting",
+      "cinemas": [
+        "C14"
+      ]
+    }
+  ],
+  "holidays": [
+    "2026-12-25",
+    "2027-01-01"
+  ],
+  "makeupWorkdays": []
+}
