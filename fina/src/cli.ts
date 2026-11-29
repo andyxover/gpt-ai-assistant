@@ -1,5 +1,5 @@
 import {pathToFileURL} from 'node:url';
-import {addWorkdays, todayISO} from './calendar.js';
+import {addWorkdays, isWorkday, todayISO} from './calendar.js';
 import {dueDate, newPeriod, updateStep} from './close.js';
 import {dailyText, matrixText, reviewText} from './report.js';
 import {loadCalendar, loadOrg, loadPeriod, savePeriod} from './store.js';
@@ -7,11 +7,12 @@ import type {CloseCalendar, Org, Period} from './types.js';
 
 const org = loadOrg();
 const cal = loadCalendar();
-const [cmd = 'status', period = '2026-11', asOfArg] = process.argv.slice(2);
+const [cmd = 'status', periodArg, asOfArg] = process.argv.slice(2);
+const period = periodArg ?? '2026-11';
 
 /** Deterministic sample progress so the demo looks the same every run. */
-export function seedDemo(o: Org, c: CloseCalendar, per: string, asOf: string, full = false): Period {
-  const p = newPeriod(per, o, c, 'cfo', `${asOf}T00:00:00Z`);
+export function seedDemo(o: Org, c: CloseCalendar, per: string, asOf: string, full = false, d0?: string): Period {
+  const p = newPeriod(per, o, c, 'cfo', `${asOf}T00:00:00Z`, d0);
   let seed = 7;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
   o.cinemas.forEach((cin, ci) => {
@@ -33,12 +34,16 @@ const direct = import.meta.url === pathToFileURL(process.argv[1] ?? '').href; //
 if (!direct) {
   // imported for seedDemo
 } else if (cmd === 'demo') {
-  const asOf = asOfArg ?? '2026-12-03';
-  const p = seedDemo(org, cal, period, asOf);
+  // With no arguments the demo is anchored to today: the close reached D0 three working days ago, so it is mid-flight right now.
+  let asOf = asOfArg ?? todayISO();
+  if (!asOfArg) while (!isWorkday(asOf, org)) asOf = addWorkdays(asOf, -1, org);
+  const d0 = periodArg ? undefined : addWorkdays(asOf, -3, org);
+  const per = periodArg ?? d0!.slice(0, 7);
+  const p = seedDemo(org, cal, per, asOf, false, d0);
   savePeriod(p);
   console.log(matrixText(p, org, cal, asOf), '\n');
   console.log(dailyText(p, org, cal, asOf), '\n');
-  console.log(reviewText(seedDemo(org, cal, period, asOf, true), org, cal, '2026-12-31'));
+  console.log(reviewText(seedDemo(org, cal, per, asOf, true, d0), org, cal, addWorkdays(asOf, 30, org)));
 } else {
   const p = loadPeriod(period);
   if (!p) { console.error(`尚未開立 ${period}。先執行 npm run demo，或由 Fina 呼叫 close_open_period。`); process.exit(1); }
