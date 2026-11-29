@@ -1,0 +1,5 @@
+{
+  "approval": "required",
+  "approverRoles": ["principal"],
+  "channelPreference": ["teams", "telegram", "email"]
+}

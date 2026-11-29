@@ -1,0 +1,13 @@
+{
+  "_note": "DEMO DATA. Every person below is a placeholder, not a real TCS staff member. Replace with the real staff list before going live. holidays/makeupWorkdays are examples only and must follow the official school calendar.",
+  "name": "TCS (demo)",
+  "users": [
+    {"id": "principal", "name": "Demo Principal", "role": "principal"},
+    {"id": "office.1", "name": "Demo Office Staff A", "role": "admin_staff"},
+    {"id": "office.2", "name": "Demo Office Staff B", "role": "admin_staff"},
+    {"id": "teacher.1", "name": "Demo Teacher A", "role": "teacher"},
+    {"id": "teacher.2", "name": "Demo Teacher B", "role": "teacher"}
+  ],
+  "holidays": ["2026-12-25", "2027-01-01"],
+  "makeupWorkdays": []
+}

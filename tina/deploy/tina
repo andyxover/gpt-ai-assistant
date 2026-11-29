@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Day-to-day commands for the Tina service. Run as root on the server.
+set -euo pipefail
+APP=/opt/tina/tina
+as_tina() { (cd "$APP" && runuser -u tina -- "$@"); }
+# Files copied in as root (keys, data) must belong to the service account, and the keys must stay private.
+perms() { chown -R tina:tina "$APP/data" "$APP/.env" 2>/dev/null || true; chmod 600 "$APP/.env" 2>/dev/null || true; }
+case "${1:-}" in start|restart|doctor|admin) perms ;; esac
+case "${1:-help}" in
+  start|stop|restart) systemctl "$1" tina; [ "$1" = stop ] || { sleep 2; systemctl --no-pager --lines=8 status tina || true; } ;;
+  status)  systemctl --no-pager --lines=15 status tina || true ;;
+  logs)    journalctl -u tina -f -n "${2:-50}" ;;
+  doctor)  shift; as_tina npm run --silent doctor -- "$@" ;;
+  admin)   shift; as_tina npm run --silent admin -- "$@" ;;
+  update)  bash "$APP/deploy/install.sh" ;;
+  backup)  f="/root/tina-backup-$(date +%Y%m%d-%H%M%S).tgz"; tar -czf "$f" -C "$APP" data .env; chmod 600 "$f"; echo "Saved $f (contains keys: keep it private)" ;;
+  *) cat <<'MSG'
+tina start | stop | restart | status
+tina logs [lines]          follow what she is doing
+tina doctor                check keys, mailbox and channels
+tina admin pair <userId>   issue a chat pairing code
+tina admin link email <address> <userId>
+tina admin outbox | approve all | cancel <id> | retry
+tina update                pull the latest code and restart
+tina backup                save data and keys to /root
+MSG
+  ;;
+esac

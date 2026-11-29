@@ -1,0 +1,24 @@
+[Unit]
+Description=Tina, principal's assistant (message gateway)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tina
+Group=tina
+WorkingDirectory=/opt/tina/tina
+ExecStart=/opt/tina/tina/node_modules/.bin/tsx --env-file-if-exists=.env src/gateway.ts
+# Keep the health/webhook port private. For Teams, put an HTTPS reverse proxy on this machine
+# that forwards /webhooks/teams to 127.0.0.1:8787.
+Environment=HOST=127.0.0.1
+Restart=always
+RestartSec=5
+# Tina only needs to write her own data folder.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/tina/tina/data
+
+[Install]
+WantedBy=multi-user.target
