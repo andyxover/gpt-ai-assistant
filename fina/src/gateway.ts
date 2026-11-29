@@ -82,6 +82,9 @@ createServer((req, res) => {
     return;
   }
   res.writeHead(404); res.end();
+}).on('error', (e: NodeJS.ErrnoException) => {
+  if (e.code === 'EADDRINUSE') { console.error(`\n另一個 Fina 閘道已經在執行（連接埠 ${port} 被占用）。請先關掉舊的再啟動：\n  lsof -ti :${port} | xargs kill\n`); process.exit(1); }
+  throw e;
 }).listen(port, () => log(`Fina gateway listening on :${port}｜channels: ${started.join(', ') || 'none configured'}`));
 
 // Outgoing messages: draft the daily tracking once a day, send whatever has been approved.
