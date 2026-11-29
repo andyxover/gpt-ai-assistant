@@ -20,7 +20,7 @@ for (const tool of buildCloseTools({org, cal, user, channel: 'mcp'})) {
     inputSchema: tool.input,
     annotations: tool.write ? {readOnlyHint: false, destructiveHint: false} : {readOnlyHint: true},
   }, async (args: any) => {
-    const r = tool.run(args ?? {});
+    const r = await tool.run(args ?? {});
     return {isError: r.isError, content: [{type: 'text' as const, text: r.data === undefined ? r.text : `${r.text}\n\n${JSON.stringify(r.data)}`}]};
   });
 }

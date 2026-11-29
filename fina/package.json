@@ -1,6 +1,6 @@
 {
   "name": "fina",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Fina accounting assistant: month-end close tracking MCP server (phase 1, read-only towards ERP)",
@@ -16,7 +16,8 @@
     "admin": "tsx --env-file-if-exists=.env src/admin.ts",
     "mcp": "tsx src/server.ts",
     "doctor": "tsx --env-file-if-exists=.env src/doctor.ts",
-    "chat": "tsx --env-file-if-exists=.env src/chat.ts"
+    "chat": "tsx --env-file-if-exists=.env src/chat.ts",
+    "samples": "tsx src/samples.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

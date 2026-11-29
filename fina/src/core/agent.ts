@@ -10,6 +10,7 @@ import type {CloseCalendar, Org, User} from '../types.js';
 import type {Turn} from './conversations.js';
 import {extract} from './extract.js';
 import {buildOutboxTools} from './outboxTools.js';
+import {buildReconTools} from '../reconTools.js';
 import type {Attachment, Channel} from './types.js';
 
 /** The part of the Anthropic client the agent uses; tests substitute a scripted fake. */
@@ -42,6 +43,7 @@ async function userContent(i: AgentInput): Promise<Anthropic.ContentBlockParam[]
   const notes: string[] = [];
   for (const a of i.attachments) {
     const kb = Math.max(1, Math.round(a.size / 1024));
+    const no = a.id ? `檔案編號 ${a.id}，` : '';
     let x: Awaited<ReturnType<typeof extract>>;
     if (a.data && IMAGE_TYPES.has(a.mime) && a.size <= MAX_IMAGE) {
       blocks.push({type: 'image', source: {type: 'base64', media_type: a.mime as 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp', data: a.data.toString('base64')}});
@@ -51,7 +53,7 @@ async function userContent(i: AgentInput): Promise<Anthropic.ContentBlockParam[]
       notes.push(`附件（PDF，已附上）：${a.filename}（${kb} KB）`);
     } else if ((x = await extract(a)) && typeof x !== 'string') {
       blocks.push({type: 'text', text: `<attachment filename="${a.filename.replace(/["<>]/g, '_')}" type="${x.kind}">\n${x.text}\n</attachment>`});
-      notes.push(`附件（${x.note}）：${a.filename}（${kb} KB）`);
+      notes.push(`附件（${no}${x.note}）：${a.filename}（${kb} KB）`);
     } else if (typeof x === 'string') {
       notes.push(`附件（已收到並存檔，但讀不到內容：${x}）：${a.filename}（${kb} KB）`);
     } else {
@@ -64,7 +66,7 @@ async function userContent(i: AgentInput): Promise<Anthropic.ContentBlockParam[]
 }
 
 export async function runAgent(client: ModelClient, i: AgentInput): Promise<AgentOutput> {
-  const tools = [...buildCloseTools({org: i.org, cal: i.cal, user: i.user, channel: i.channel}), ...buildOutboxTools({org: i.org, cal: i.cal, user: i.user, channel: i.channel})];
+  const tools = [...buildCloseTools({org: i.org, cal: i.cal, user: i.user, channel: i.channel}), ...buildOutboxTools({org: i.org, cal: i.cal, user: i.user, channel: i.channel}), ...buildReconTools({org: i.org, cal: i.cal, user: i.user, channel: i.channel})];
   const byName = new Map(tools.map((t) => [t.name, t]));
   const system: Anthropic.TextBlockParam[] = [
     {type: 'text', text: persona, cache_control: {type: 'ephemeral'}}, // stable prefix, cached across messages
@@ -91,7 +93,7 @@ export async function runAgent(client: ModelClient, i: AgentInput): Promise<Agen
       if (!tool) { results.push({type: 'tool_result', tool_use_id: b.id, content: `沒有這個工具：${b.name}`, is_error: true}); continue; }
       const parsed = z.object(tool.input).safeParse(b.input);
       if (!parsed.success) { results.push({type: 'tool_result', tool_use_id: b.id, content: `參數不正確：${parsed.error.issues.map((x) => `${x.path.join('.')} ${x.message}`).join('；')}`, is_error: true}); continue; }
-      const r = tool.run(parsed.data);
+      const r = await tool.run(parsed.data);
       results.push({type: 'tool_result', tool_use_id: b.id, content: r.data === undefined ? r.text : `${r.text}\n\n${JSON.stringify(r.data)}`, is_error: r.isError});
     }
     messages.push({role: 'user', content: results}); // all results for a turn go back in one message

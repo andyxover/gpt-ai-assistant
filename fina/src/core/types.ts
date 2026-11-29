@@ -1,6 +1,6 @@
 export type Channel = 'email' | 'telegram' | 'line' | 'local';
 
-export interface Attachment { filename: string; mime: string; size: number; /** path under the inbox directory once stored */ path?: string; data?: Buffer }
+export interface Attachment { /** file number once registered, e.g. F0012 */ id?: string; filename: string; mime: string; size: number; /** path under the inbox directory once stored */ path?: string; data?: Buffer }
 
 /** One message from a person, normalized across channels. */
 export interface Inbound {

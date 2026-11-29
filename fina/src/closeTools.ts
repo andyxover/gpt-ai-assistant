@@ -11,7 +11,7 @@ export interface FinaTool {
   name: string; title: string; description: string; write: boolean;
   /** zod raw shape; empty object for no arguments */
   input: z.ZodRawShape;
-  run: (args: any) => ToolResult;
+  run: (args: any) => ToolResult | Promise<ToolResult>;
 }
 export interface ToolCtx { org: Org; cal: CloseCalendar; user: User; channel?: string }
 

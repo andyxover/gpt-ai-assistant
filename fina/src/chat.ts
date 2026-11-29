@@ -5,6 +5,7 @@ import {createInterface} from 'node:readline/promises';
 import Anthropic from '@anthropic-ai/sdk';
 import {runAgent} from './core/agent.js';
 import {history, remember} from './core/conversations.js';
+import {registerFile} from './core/files.js';
 import type {Attachment} from './core/types.js';
 import {loadCalendar, loadOrg} from './store.js';
 import type {User} from './types.js';
@@ -44,7 +45,8 @@ for (;;) {
     const p = resolve(line.slice(6).trim().replace(/^["']|["']$/g, ''));
     if (!existsSync(p) || !statSync(p).isFile()) { console.log('找不到這個檔案。\n'); continue; }
     const data = readFileSync(p);
-    pending.push({filename: basename(p), mime: MIME[p.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream', size: data.length, data});
+    const mime = MIME[p.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream';
+    pending.push({id: registerFile(user.id, basename(p), mime, data.length, p, new Date().toISOString()), filename: basename(p), mime: MIME[p.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream', size: data.length, data});
     console.log(`已附上 ${basename(p)}，會跟下一則訊息一起送出。\n`);
     continue;
   }

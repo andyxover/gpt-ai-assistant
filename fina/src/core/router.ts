@@ -53,7 +53,7 @@ export async function handle(deps: Deps, msg: Inbound): Promise<Outcome> {
     const saved = store(msg, who.id);
     try {
       await adapter.typing?.(msg).catch(() => undefined);
-      const out = await runAgent(deps.model, {org: deps.org, cal: deps.cal, user: who, channel: msg.channel, text: msg.text, subject: msg.subject, attachments: msg.attachments, history: history(who.id)});
+      const out = await runAgent(deps.model, {org: deps.org, cal: deps.cal, user: who, channel: msg.channel, text: msg.text, subject: msg.subject, attachments: saved, history: history(who.id)});
       await adapter.send(msg, {text: out.text, subject: msg.subject});
       const files = saved.length ? `\n[附件：${saved.map((a) => a.filename).join('、')}]` : '';
       remember(who.id, {role: 'user', text: `${msg.subject ? `主旨：${msg.subject}\n` : ''}${msg.text}${files}`, at: msg.receivedAt, channel: msg.channel}, {role: 'assistant', text: out.text, at: new Date().toISOString(), channel: msg.channel});

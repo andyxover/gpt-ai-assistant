@@ -1,0 +1,27 @@
+{
+  "_note": "示範設定。欄位名稱與付款方式的對應要依實際的 Vista 匯出報表與各金流撥款明細調整；手續費率依合約填寫。這裡只改設定，不需要改程式。",
+  "tolerance": 0,
+  "feeTolerance": 1,
+  "channels": {
+    "現金": ["現金", "cash"],
+    "信用卡": ["信用卡", "刷卡", "credit card", "card", "visa", "mastercard", "jcb"],
+    "行動支付": ["行動支付", "line pay", "linepay", "街口", "apple pay", "google pay", "悠遊付", "mobile"],
+    "電子票券": ["電子票券", "禮券", "團體券", "voucher", "gift card"]
+  },
+  "feeRates": {"信用卡": 0.018, "行動支付": 0.022},
+  "pos": {
+    "date": ["營業日", "營業日期", "日期", "business date", "date"],
+    "cinema": ["影城", "影城代號", "cinema", "site"],
+    "channel": ["付款方式", "付款別", "tender", "payment type", "通路"],
+    "amount": ["金額", "營收", "銷售金額", "amount", "net sales"]
+  },
+  "settlement": {
+    "date": ["交易日", "交易日期", "營業日", "日期", "transaction date", "date"],
+    "cinema": ["影城", "影城代號", "特店", "cinema", "site"],
+    "channel": ["通路", "付款方式", "卡別", "支付別", "摘要", "channel"],
+    "gross": ["請款金額", "交易金額", "存入金額", "gross"],
+    "fee": ["手續費", "fee"],
+    "net": ["實撥金額", "撥款金額", "入帳金額", "net"],
+    "payoutDate": ["撥款日", "入帳日", "payout date"]
+  }
+}

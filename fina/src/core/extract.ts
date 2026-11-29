@@ -11,7 +11,7 @@ const MAX_CHARS = 80_000; // per file
 const ext = (name: string) => (name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? '');
 const cap = (s: string) => (s.length > MAX_CHARS ? {text: s.slice(0, MAX_CHARS), cut: true} : {text: s, cut: false});
 
-function cellText(v: unknown): string {
+export function cellText(v: unknown): string {
   if (v === null || v === undefined) return '';
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Math.round(v * 1e6) / 1e6);
