@@ -112,6 +112,8 @@ export function fakeGoogle(now: () => number, o: {clientId: string; clientSecret
     events: [] as any[], created: [] as {query: Record<string, string>; body: any}[], patched: [] as {id: string; body: any}[], deleted: [] as string[],
     sent: [] as string[], inbox: [] as {id: string; from: string; subject: string; text: string}[],
     files: [] as {id: string; name: string; mimeType: string; parents: string[]; shared?: boolean; canAdd?: boolean; content?: Buffer | string}[],
+    /** shared drives Tina is a member of; membership is not "shared with me" */
+    drives: [] as {id: string; name: string; canAdd?: boolean}[],
     uploads: [] as {meta: any; data: Buffer; type: string}[],
   };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {status, headers: {'content-type': 'application/json'}});
@@ -184,6 +186,7 @@ export function fakeGoogle(now: () => number, o: {clientId: string; clientSecret
       state.uploads.push({meta, data, type: f.mimeType}); state.files.push(f);
       return json(fileJson(f));
     }
+    if (u.hostname === 'www.googleapis.com' && u.pathname === '/drive/v3/drives') return json({drives: state.drives.map((d) => ({id: d.id, name: d.name, capabilities: {canAddChildren: d.canAdd !== false}}))});
     if (u.hostname === 'www.googleapis.com' && u.pathname.startsWith('/drive/v3/files')) {
       const rest = u.pathname.slice('/drive/v3/files'.length);
       if (!rest && method === 'POST') { const body = JSON.parse(init.body); const f = {id: `folder_made_${state.files.length + 1}`, name: body.name, mimeType: body.mimeType, parents: body.parents}; state.files.push(f); return json(fileJson(f)); }

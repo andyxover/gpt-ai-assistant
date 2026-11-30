@@ -365,6 +365,18 @@ test('Documents: a Word file is proofread and comes back as a Word file on the s
   assert.equal(teamsCalls.length, m, 'an offer is collected once');
 });
 
+test('Shared drives: a shared drive Tina is a member of counts as a folder she can file into', async () => {
+  const {folders, folder} = await import('../src/google/drive.js');
+  fake.state.drives.push({id: 'drive_office_0001', name: 'Principal Office'}, {id: 'drive_readonly_01', name: 'Archive Drive', canAdd: false});
+  const all = await folders(google);
+  const office = all.find((f) => f.id === 'drive_office_0001')!;
+  assert.ok(office, 'the shared drive is listed although nothing in it is "shared with me"');
+  assert.equal(office.folder, true); assert.equal(office.canAdd, true);
+  assert.equal(all.find((f) => f.id === 'drive_readonly_01')!.canAdd, false);
+  assert.equal((await folder(google, 'principal office')).id, 'drive_office_0001');
+  fake.state.drives.length = 0;
+});
+
 test('Portal sign-ins: general look-ups go out as Tina, anything personal or changing goes out as the principal', async () => {
   const ORIGIN = 'https://portal.test';
   const todo = {name: 'my_portal_todo', description: 'The caller\'s own tasks.', inputSchema: {type: 'object', properties: {}}};

@@ -132,7 +132,7 @@ export async function runChecks(env: Env, probe: Probes): Promise<Check[]> {
           else if (r.calendar?.role !== 'writer' && r.calendar?.role !== 'owner') add('Google calendar', 'fail', `The principal's calendar is shared with Tina as "${r.calendar?.role}", so she can read it but not book. The principal must change her permission to "Make changes to events".`);
           else add('Google calendar', 'ok', `Tina can read and book on ${env.GOOGLE_PRINCIPAL_CALENDAR_ID}`);
           if (r.folders?.error) add('Google Drive', 'fail', `Drive could not be read: ${r.folders.error}`);
-          else if (!r.folders?.count) add('Google Drive', 'warn', `No Drive folder is shared with ${env.TINA_GOOGLE_ACCOUNT} yet, so she has nowhere to file documents.`);
+          else if (!r.folders?.count) add('Google Drive', 'warn', `No Drive folder or shared drive is shared with ${env.TINA_GOOGLE_ACCOUNT} yet, so she has nowhere to file documents.`);
           else add('Google Drive', r.folders.readOnly ? 'warn' : 'ok', `${r.folders.count} folder(s) ${env.GOOGLE_DRIVE_FOLDERS ? 'named in GOOGLE_DRIVE_FOLDERS' : 'shared with Tina'}${r.folders.readOnly ? `; ${r.folders.readOnly} of them read-only, so she cannot file there until she is made an editor` : ', all open for filing'}`);
         }
       } catch (e) { add('Google', 'fail', e instanceof Error ? e.message : String(e)); }

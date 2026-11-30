@@ -10,7 +10,8 @@ const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 export const FOLDER = 'application/vnd.google-apps.folder';
 const FIELDS = 'id,name,mimeType,size,modifiedTime,parents,webViewLink,capabilities(canAddChildren),owners(emailAddress)';
-const ALL = {supportsAllDrives: true, includeItemsFromAllDrives: true} as const;
+// corpora=allDrives so that files inside shared drives Tina is a member of are found, not only My Drive and items shared with her directly.
+const ALL = {supportsAllDrives: true, includeItemsFromAllDrives: true, corpora: 'allDrives'} as const;
 const MAX_BYTES = 15 * 1024 * 1024;
 const MAX_UPLOAD = 5 * 1024 * 1024; // Google's limit for a single-request (multipart) upload
 
@@ -23,7 +24,18 @@ const idOk = (id: string) => { if (!/^[A-Za-z0-9_-]{10,}$/.test(id)) throw new E
 export async function folders(g: Google): Promise<DriveItem[]> {
   if (g.settings.folders.length) return Promise.all(g.settings.folders.map(async (f) => ({...(await meta(g, f.id)), name: f.name})));
   const r = await g.call('GET', `${API}/files`, {query: {...ALL, q: `sharedWithMe = true and mimeType = ${lit(FOLDER)} and trashed = false`, fields: `files(${FIELDS})`, pageSize: 100, orderBy: 'name'}});
-  return (r?.files ?? []).map(item);
+  const shared: DriveItem[] = (r?.files ?? []).map(item);
+  const seen = new Set(shared.map((f) => f.id));
+  return [...shared, ...(await sharedDrives(g)).filter((d) => !seen.has(d.id))];
+}
+
+/**
+ * Shared drives Tina is a member of. Being a member is not "shared with me", so they need their own listing.
+ * A shared drive's id is also the id of its top folder, so each one is offered as a folder.
+ */
+export async function sharedDrives(g: Google): Promise<DriveItem[]> {
+  const r = await g.call('GET', `${API}/drives`, {query: {pageSize: 100, fields: 'drives(id,name,capabilities(canAddChildren))'}});
+  return (r?.drives ?? []).map((d: any): DriveItem => ({id: String(d.id), name: String(d.name ?? ''), type: FOLDER, folder: true, canAdd: d.capabilities?.canAddChildren === true}));
 }
 
 export async function meta(g: Google, id: string): Promise<DriveItem> {
