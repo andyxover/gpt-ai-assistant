@@ -1,8 +1,9 @@
 import {createPublicKey, verify as verifySig} from 'node:crypto';
-import {existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {randomBytes} from 'node:crypto';
+import {existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {chunk} from '../core/router.js';
-import type {Attachment, ChannelAdapter, Inbound, Outbound} from '../core/types.js';
+import type {Attachment, ChannelAdapter, Inbound, OutFile, Outbound} from '../core/types.js';
 import {DATA_DIR} from '../store.js';
 
 /**
@@ -16,6 +17,9 @@ type Fetch = typeof fetch;
 export const OPENID_URL = 'https://login.botframework.com/v1/.well-known/openidconfiguration';
 const BOT_SCOPE = 'https://api.botframework.com/.default';
 const FILE_INFO = 'application/vnd.microsoft.teams.file.download.info';
+const FILE_CONSENT = 'application/vnd.microsoft.teams.card.file.consent';
+const FILE_CARD = 'application/vnd.microsoft.teams.card.file.info';
+const OFFER_MS = 24 * 60 * 60 * 1000; // how long a file Tina offered stays available to accept
 const MAX_DOWNLOAD = 20 * 1024 * 1024;
 const SKEW = 5 * 60; // seconds of clock difference tolerated
 const KEYS_TTL = 24 * 60 * 60 * 1000;
@@ -25,6 +29,8 @@ export interface TeamsConfig { appId: string; appPassword: string; tenantId: str
 interface TeamsAttachment { contentType?: string; contentUrl?: string; name?: string; content?: {downloadUrl?: string; fileType?: string} }
 export interface TeamsActivity {
   type?: string; id?: string; timestamp?: string; serviceUrl?: string; channelId?: string; text?: string;
+  /** for an `invoke` activity: what was invoked, and with what */
+  name?: string; value?: {type?: string; action?: string; context?: {offer?: string}; uploadInfo?: {contentUrl?: string; name?: string; uploadUrl?: string; uniqueId?: string; fileType?: string}};
   from?: {id?: string; name?: string; aadObjectId?: string};
   conversation?: {id?: string; conversationType?: string; tenantId?: string};
   channelData?: {tenant?: {id?: string}};
@@ -35,6 +41,7 @@ interface Ref { serviceUrl: string; conversationId: string }
 
 const b64json = (s: string): any => JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
 const refsFile = () => join(DATA_DIR, 'teams-conversations.json');
+const offerDir = () => join(DATA_DIR, 'teams-offers');
 const loadRefs = (): Record<string, Ref> => (existsSync(refsFile()) ? (JSON.parse(readFileSync(refsFile(), 'utf8')) as Record<string, Ref>) : {});
 
 export class Teams implements ChannelAdapter {
@@ -138,15 +145,54 @@ export class Teams implements ChannelAdapter {
     const r = await this.http(url, {method: 'POST', headers: {authorization: `Bearer ${await this.accessToken()}`, 'content-type': 'application/json'}, body: JSON.stringify(activity)});
     if (!r.ok) throw new Error(`teams send failed: ${r.status} ${(await r.text()).slice(0, 200)}`);
   }
+  /**
+   * Teams does not let a bot simply attach a file in a chat. The bot offers the file (a consent card); when the
+   * person accepts, Teams gives a one-time upload address in their OneDrive, the bot uploads the bytes there and
+   * then posts the file into the chat. So the file is kept here until it is accepted or the offer lapses.
+   * The bot's Teams app manifest must set "supportsFiles": true.
+   * https://learn.microsoft.com/microsoftteams/platform/bots/how-to/bots-filesv4
+   */
+  private async offer(ref: Ref, user: string, f: OutFile): Promise<void> {
+    const id = randomBytes(16).toString('hex');
+    mkdirSync(offerDir(), {recursive: true});
+    writeFileSync(join(offerDir(), `${id}.bin`), f.data, {mode: 0o600});
+    writeFileSync(join(offerDir(), `${id}.json`), JSON.stringify({user: user.toLowerCase(), filename: f.filename, mime: f.mime, size: f.data.length, ref, expires: this.now() + OFFER_MS}), {mode: 0o600});
+    await this.post(ref, undefined, {type: 'message', attachments: [{contentType: FILE_CONSENT, name: f.filename, content: {description: 'A file from Tina. Accept to save it to your OneDrive and open it here.', sizeInBytes: f.data.length, acceptContext: {offer: id}, declineContext: {offer: id}}}]});
+  }
+
+  /**
+   * The person's answer to a file offer. Returns true when the activity was one. Only the person the file was
+   * offered to can collect it, once, and the bytes go only to the https upload address Teams supplied.
+   */
+  async onInvoke(a: TeamsActivity): Promise<boolean> {
+    if (a.type !== 'invoke' || a.name !== 'fileConsent/invoke') return false;
+    const id = String(a.value?.context?.offer ?? '');
+    const meta = join(offerDir(), `${id}.json`); const bin = join(offerDir(), `${id}.bin`);
+    if (!/^[0-9a-f]{32}$/.test(id) || !existsSync(meta) || !existsSync(bin)) return true;
+    const o = JSON.parse(readFileSync(meta, 'utf8')) as {user: string; filename: string; mime: string; size: number; ref: Ref; expires: number};
+    if (a.from?.aadObjectId?.toLowerCase() !== o.user) return true; // not theirs: leave the offer untouched
+    const data = readFileSync(bin);
+    rmSync(meta, {force: true}); rmSync(bin, {force: true}); // one use, whatever happens next
+    const up = a.value?.uploadInfo;
+    if (a.value?.action !== 'accept' || o.expires < this.now()) return true;
+    if (!up?.uploadUrl || !/^https:\/\//.test(up.uploadUrl)) throw new Error('teams file upload: no https upload address was given');
+    const r = await this.http(up.uploadUrl, {method: 'PUT', headers: {'content-type': 'application/octet-stream', 'content-length': String(data.length), 'content-range': `bytes 0-${data.length - 1}/${data.length}`}, body: new Uint8Array(data)});
+    if (!r.ok) { await this.post(o.ref, undefined, {type: 'message', text: `I could not put "${o.filename}" in your OneDrive (${r.status}). Ask me to send it again.`, textFormat: 'plain'}); throw new Error(`teams file upload failed: ${r.status}`); }
+    await this.post(o.ref, undefined, {type: 'message', attachments: [{contentType: FILE_CARD, contentUrl: up.contentUrl, name: up.name ?? o.filename, content: {uniqueId: up.uniqueId, fileType: up.fileType ?? o.filename.split('.').pop()}}]});
+    return true;
+  }
+
   async send(to: Inbound, msg: Outbound): Promise<void> {
     const ref = to.replyRef as Ref & {activityId: string};
     for (const part of chunk(msg.text, 4000)) await this.post(ref, ref.activityId, {type: 'message', text: part, textFormat: 'plain', replyToId: ref.activityId});
+    for (const f of msg.attachments ?? []) await this.offer({serviceUrl: ref.serviceUrl, conversationId: ref.conversationId}, to.senderKey, f);
   }
   /** `address` is the person's Entra object id. Works only once they have messaged Tina, because Teams needs their conversation. */
   async push(address: string, msg: Outbound): Promise<void> {
     const ref = loadRefs()[address.toLowerCase()];
     if (!ref) throw new Error('this person has not messaged Tina in Teams yet, so there is no conversation to write to');
     for (const part of chunk(msg.text, 4000)) await this.post(ref, undefined, {type: 'message', text: part, textFormat: 'plain'});
+    for (const f of msg.attachments ?? []) await this.offer(ref, address, f);
   }
   async typing(to: Inbound): Promise<void> {
     const ref = to.replyRef as Ref & {activityId: string};

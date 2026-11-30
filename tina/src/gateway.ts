@@ -7,6 +7,7 @@ import {Email, parseEmail} from './channels/email.js';
 import {Teams, type TeamsActivity} from './channels/teams.js';
 import {Telegram} from './channels/telegram.js';
 import {type Deps, handle} from './core/router.js';
+import {GOOGLE_CALLBACK, googleFromEnv} from './google/client.js';
 import {CALLBACK_PATH, portalFromEnv} from './portal/client.js';
 import {type OutboundDeps, flush, tick} from './outbound.js';
 import {loadNotifyConfig, loadOrg} from './store.js';
@@ -20,12 +21,19 @@ const MAX_BODY = 1024 * 1024; // a Teams activity is small; files are fetched se
  *   Telegram  TELEGRAM_BOT_TOKEN                                  (long polling; no public URL needed)
  *   Teams     TEAMS_APP_ID + TEAMS_APP_PASSWORD + TEAMS_TENANT_ID (webhook at POST /webhooks/teams; needs public HTTPS)
  *   Email     EMAIL_ADDRESS + EMAIL_PASSWORD + EMAIL_IMAP_HOST + EMAIL_SMTP_HOST (IMAP polling)
- * and, when PORTAL_MCP_URL is set, the TCS portal connection used for the principal's requests
- * (the sign-in comes back to GET /oauth/portal/callback; needs public HTTPS).
+ * and, when PORTAL_MCP_URL is set, the TCS portal connections (the principal's sign-in and Tina's own;
+ * each comes back to GET /oauth/portal/callback; needs public HTTPS),
+ * and, when GOOGLE_OAUTH_* and TINA_GOOGLE_ACCOUNT are set, Tina's own Google account
+ * (the sign-in comes back to GET /oauth/google/callback, or is finished from the admin command).
  */
 const deps: Deps = {org: loadOrg(), model: new Anthropic(), adapters: {}, log};
 const started: string[] = [];
-try { deps.portal = portalFromEnv(); if (deps.portal) log(`Portal: ${deps.portal.status().detail}`); } catch (e) { log(`Portal disabled: ${e instanceof Error ? e.message : e}`); }
+try {
+  deps.portal = portalFromEnv(env, 'principal'); deps.portalTina = portalFromEnv(env, 'tina');
+  if (deps.portal) log(`Portal as the principal: ${deps.portal.status().detail}`);
+  if (deps.portalTina) log(`Portal as Tina: ${deps.portalTina.status().detail}`);
+} catch (e) { log(`Portal disabled: ${e instanceof Error ? e.message : e}`); }
+try { deps.google = googleFromEnv(env); if (deps.google) log(`Google: ${deps.google.status().detail}`); } catch (e) { log(`Google disabled: ${e instanceof Error ? e.message : e}`); }
 
 if (env.TELEGRAM_BOT_TOKEN) {
   const tg = new Telegram(env.TELEGRAM_BOT_TOKEN);
@@ -74,10 +82,15 @@ const port = Number(env.PORT ?? 8787);
 createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/healthz') { res.writeHead(200, {'content-type': 'application/json'}); res.end(JSON.stringify({ok: true, channels: started})); return; }
   const url = new URL(req.url ?? '/', 'http://tina.invalid');
-  if (req.method === 'GET' && url.pathname === CALLBACK_PATH && deps.portal) {
-    // The address is public, so the page says only what happened and never echoes anything from the request.
-    void deps.portal.completeCallback(url.searchParams).then((r) => r, (e) => ({ok: false, message: `The connection could not be completed: ${e instanceof Error ? e.message : e}`})).then((r) => {
-      log(`[portal] sign-in ${r.ok ? 'completed' : 'not completed'}`);
+  // Sign-ins coming back. These addresses are public, so each page says only what happened and never echoes the request.
+  const signIn = url.pathname === CALLBACK_PATH
+    // two portal sign-ins share one address; the one-time `state` says which of them this is
+    ? ([deps.portalTina, deps.portal].find((p) => p?.expects(url.searchParams.get('state'))) ?? deps.portal)
+    : url.pathname === GOOGLE_CALLBACK ? deps.google : undefined;
+  if (req.method === 'GET' && signIn) {
+    const what = url.pathname === GOOGLE_CALLBACK ? 'google' : 'portal';
+    void signIn.completeCallback(url.searchParams).then((r) => r, (e) => ({ok: false, message: `The connection could not be completed: ${e instanceof Error ? e.message : e}`})).then((r) => {
+      log(`[${what}] sign-in ${r.ok ? 'completed' : 'not completed'}`);
       res.writeHead(r.ok ? 200 : 400, {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer'});
       res.end(`${r.message}\n\nYou can close this window.`);
     });
@@ -94,6 +107,7 @@ createServer((req, res) => {
         const refused = await teams!.verify(req.headers.authorization, activity).catch((e) => `could not check the token: ${e}`);
         if (refused) { log(`[teams] refused: ${refused}`); res.writeHead(401); res.end(); return; }
         res.writeHead(200); res.end(); // acknowledge immediately; the Connector retries slow webhooks
+        if (await teams!.onInvoke(activity)) return; // someone accepted or declined a file Tina offered
         const m = await teams!.toInbound(activity);
         if (m) await handle(deps, m).then((o) => log(`[teams] ${m.senderKey} → ${o}`));
       })().catch((e) => { log(`[teams] handler failed: ${e}`); if (!res.headersSent) { res.writeHead(500); res.end(); } });

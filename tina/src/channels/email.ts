@@ -46,7 +46,8 @@ export async function parseEmail(raw: Buffer | string, uid: string, opts: {self:
   };
 }
 
-export interface Mailer { sendMail(m: {from: string; to: string; subject: string; text: string; inReplyTo?: string; references?: string[]; headers?: Record<string, string>}): Promise<unknown> }
+export interface Mailer { sendMail(m: {from: string; to: string; subject: string; text: string; inReplyTo?: string; references?: string[]; headers?: Record<string, string>; attachments?: {filename: string; content: Buffer; contentType: string}[]}): Promise<unknown> }
+const files = (msg: Outbound) => (msg.attachments?.length ? {attachments: msg.attachments.map((a) => ({filename: a.filename, content: a.data, contentType: a.mime}))} : {});
 
 export class Email implements ChannelAdapter {
   name = 'email' as const;
@@ -54,9 +55,9 @@ export class Email implements ChannelAdapter {
   async send(to: Inbound, msg: Outbound): Promise<void> {
     const ref = to.replyRef as {to: string; messageId?: string; references: string[]};
     const subject = msg.subject ? (/^re:/i.test(msg.subject) ? msg.subject : `Re: ${msg.subject}`) : 'Reply from Tina';
-    await this.mailer.sendMail({from: `"${this.displayName}" <${this.self}>`, to: ref.to, subject, text: msg.text, inReplyTo: ref.messageId, references: ref.references, headers: {'Auto-Submitted': 'auto-replied'}});
+    await this.mailer.sendMail({from: `"${this.displayName}" <${this.self}>`, to: ref.to, subject, text: msg.text, inReplyTo: ref.messageId, references: ref.references, headers: {'Auto-Submitted': 'auto-replied'}, ...files(msg)});
   }
   async push(address: string, msg: Outbound): Promise<void> {
-    await this.mailer.sendMail({from: `"${this.displayName}" <${this.self}>`, to: address, subject: msg.subject ?? 'Message from Tina', text: msg.text, headers: {'Auto-Submitted': 'auto-generated'}});
+    await this.mailer.sendMail({from: `"${this.displayName}" <${this.self}>`, to: address, subject: msg.subject ?? 'Message from Tina', text: msg.text, headers: {'Auto-Submitted': 'auto-generated'}, ...files(msg)});
   }
 }

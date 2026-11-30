@@ -5,6 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {Teams} from './channels/teams.js';
 import {Telegram} from './channels/telegram.js';
 import {linkCount} from './core/identity.js';
+import {googleFromEnv} from './google/client.js';
 import {Portal} from './portal/client.js';
 import {secretKey} from './portal/vault.js';
 import {DATA_DIR, loadNotifyConfig, loadOrg, loadPortalReadTools} from './store.js';
@@ -43,7 +44,12 @@ export interface Probes {
   smtp(): Promise<void>;
   /** reaches the portal and, when signed in, lists its tools */
   portal?(): Promise<{server: string; connected: boolean; detail: string; tools?: string[]}>;
+  /** Tina's own portal account, used for general look-ups */
+  portalTina?(): Promise<{connected: boolean; detail: string}>;
+  /** Tina's Google account: is she signed in, and can she reach what has been shared with her */
+  google?(): Promise<GoogleProbe>;
 }
+export interface GoogleProbe { connected: boolean; detail: string; /** her role on the principal's calendar, or why it could not be read */ calendar?: {role?: string; error?: string}; /** folders she can work in */ folders?: {count?: number; readOnly?: number; error?: string}; mail?: {error?: string} }
 
 export async function runChecks(env: Env, probe: Probes): Promise<Check[]> {
   const out: Check[] = [];
@@ -99,6 +105,38 @@ export async function runChecks(env: Env, probe: Probes): Promise<Check[]> {
         }
       } catch (e) { add('Portal', 'fail', e instanceof Error ? e.message : String(e)); }
     }
+    if (keyOk && probe.portalTina) {
+      try {
+        const r = await probe.portalTina();
+        add('Portal as Tina', r.connected ? 'ok' : 'warn', r.connected ? `${r.detail} General look-ups are made under Tina's own portal account.` : `${r.detail} Optional: until Tina's own portal account is connected, every look-up is made as the principal. Connect with: npm run admin -- portal connect tina`);
+      } catch (e) { add('Portal as Tina', 'fail', e instanceof Error ? e.message : String(e)); }
+    }
+  }
+
+  const g = ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'TINA_GOOGLE_ACCOUNT'];
+  const noG = g.filter((k) => !env[k]);
+  if (noG.length === g.length) add('Google', 'skip', 'GOOGLE_OAUTH_* and TINA_GOOGLE_ACCOUNT not set');
+  else if (noG.length) add('Google', 'fail', `Still missing: ${noG.join(', ')}`);
+  else {
+    let ready = true;
+    try { secretKey(env.TINA_SECRET_KEY); googleFromEnv(env); } catch (e) { ready = false; add('Google', 'fail', e instanceof Error ? e.message : String(e)); }
+    if (ready && probe.google) {
+      try {
+        const r = await probe.google();
+        if (!r.connected) add('Google', 'warn', `${r.detail} Connect with: npm run admin -- google connect${/^https:\/\//.test(env.TINA_PUBLIC_URL ?? '') ? '' : ' --loopback'}`);
+        else {
+          add('Google', 'ok', r.detail);
+          if (r.mail?.error) add('Google mail', 'fail', `Tina's mailbox could not be read: ${r.mail.error}`); else add('Google mail', 'ok', `Tina can read and send from ${env.TINA_GOOGLE_ACCOUNT}`);
+          if (!env.GOOGLE_PRINCIPAL_CALENDAR_ID) add('Google calendar', 'warn', 'GOOGLE_PRINCIPAL_CALENDAR_ID is not set, so Tina has no calendar to work on. Set it to the principal\'s school email address.');
+          else if (r.calendar?.error) add('Google calendar', 'fail', `Tina cannot open the principal's calendar (${r.calendar.error}). The principal must share it with ${env.TINA_GOOGLE_ACCOUNT}: Calendar settings, "Share with specific people", permission "Make changes to events".`);
+          else if (r.calendar?.role !== 'writer' && r.calendar?.role !== 'owner') add('Google calendar', 'fail', `The principal's calendar is shared with Tina as "${r.calendar?.role}", so she can read it but not book. The principal must change her permission to "Make changes to events".`);
+          else add('Google calendar', 'ok', `Tina can read and book on ${env.GOOGLE_PRINCIPAL_CALENDAR_ID}`);
+          if (r.folders?.error) add('Google Drive', 'fail', `Drive could not be read: ${r.folders.error}`);
+          else if (!r.folders?.count) add('Google Drive', 'warn', `No Drive folder is shared with ${env.TINA_GOOGLE_ACCOUNT} yet, so she has nowhere to file documents.`);
+          else add('Google Drive', r.folders.readOnly ? 'warn' : 'ok', `${r.folders.count} folder(s) ${env.GOOGLE_DRIVE_FOLDERS ? 'named in GOOGLE_DRIVE_FOLDERS' : 'shared with Tina'}${r.folders.readOnly ? `; ${r.folders.readOnly} of them read-only, so she cannot file there until she is made an editor` : ', all open for filing'}`);
+        }
+      } catch (e) { add('Google', 'fail', e instanceof Error ? e.message : String(e)); }
+    }
   }
   return out;
 }
@@ -148,6 +186,25 @@ async function main(): Promise<void> {
       const info = await p.initialize();
       const s = p.status();
       return {server: `${info.name} ${info.version}`.trim(), connected: s.state === 'connected', detail: s.detail, tools: s.state === 'connected' ? (await p.listTools(true)).map((t) => t.name) : undefined};
+    },
+    portalTina: async () => {
+      const s = new Portal({profile: 'tina', mcpUrl: env.PORTAL_MCP_URL!, publicUrl: env.TINA_PUBLIC_URL, key: secretKey(env.TINA_SECRET_KEY)}).status();
+      return {connected: s.state === 'connected', detail: s.detail};
+    },
+    google: async () => {
+      const g = googleFromEnv(env)!;
+      const s = g.status();
+      if (s.state !== 'connected') return {connected: false, detail: s.detail};
+      const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+      const {listEvents} = await import('./google/calendar.js');
+      const {folders} = await import('./google/drive.js');
+      const now = new Date();
+      return {
+        connected: true, detail: s.detail,
+        mail: await g.call('GET', 'https://gmail.googleapis.com/gmail/v1/users/me/profile').then(() => ({}), (e) => ({error: why(e)})),
+        calendar: g.settings.calendarId ? await listEvents(g, {from: now.toISOString(), to: new Date(now.getTime() + 24 * 3600_000).toISOString(), max: 1}).then((r) => ({role: r.accessRole}), (e) => ({error: why(e)})) : undefined,
+        folders: await folders(g).then((f) => ({count: f.length, readOnly: f.filter((x) => !x.canAdd).length}), (e) => ({error: why(e)})),
+      };
     },
   });
   console.log(reportText(checks));

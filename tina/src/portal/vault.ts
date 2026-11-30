@@ -4,10 +4,11 @@ import {join} from 'node:path';
 import {DATA_DIR} from '../store.js';
 
 /**
- * Everything Tina holds for the portal connection, kept in one file that is encrypted at rest
- * (AES-256-GCM, key from TINA_SECRET_KEY). The key lives in the environment, not in the data directory,
- * so a copy of the data directory alone does not yield a usable token.
+ * Everything Tina holds for a sign-in (the portal as the principal, the portal as herself, her Google account),
+ * each kept in its own file that is encrypted at rest (AES-256-GCM, key from TINA_SECRET_KEY). The key lives in
+ * the environment, not in the data directory, so a copy of the data directory alone does not yield a usable token.
  */
+export type VaultName = 'portal' | 'portal-tina' | 'google';
 export interface Vault {
   /** Tina's registration with the portal's authorization server */
   client?: {mcpUrl: string; issuer: string; authorizationEndpoint: string; tokenEndpoint: string; registrationEndpoint: string; scope: string; clientId: string; redirectUri: string; registeredAt: string};
@@ -19,7 +20,7 @@ export interface Vault {
 }
 
 const MAGIC = Buffer.from('TINA1');
-const file = () => join(DATA_DIR, 'portal.vault');
+const file = (name: VaultName) => join(DATA_DIR, `${name}.vault`);
 
 /** TINA_SECRET_KEY must be exactly 32 random bytes, written as base64 (openssl rand -base64 32) or 64 hex characters. */
 export function secretKey(raw: string | undefined = process.env.TINA_SECRET_KEY): Buffer {
@@ -47,19 +48,21 @@ export function unseal(key: Buffer, blob: Buffer): string {
   return Buffer.concat([d.update(blob.subarray(33)), d.final()]).toString('utf8');
 }
 
-export const vaultExists = (): boolean => existsSync(file());
+export const vaultExists = (name: VaultName = 'portal'): boolean => existsSync(file(name));
 
-export function readVault(key: Buffer): Vault {
-  if (!existsSync(file())) return {};
-  try { return JSON.parse(unseal(key, readFileSync(file()))) as Vault; } catch {
-    throw new Error('The stored portal connection could not be decrypted. TINA_SECRET_KEY is probably not the key it was saved with; restore the old key, or run "npm run admin -- portal disconnect" and connect again.');
+/** Read one stored sign-in. `T` is whatever that connection keeps; the portal's shape is the default. */
+export function readVault<T = Vault>(key: Buffer, name: VaultName = 'portal'): T {
+  if (!existsSync(file(name))) return {} as T;
+  try { return JSON.parse(unseal(key, readFileSync(file(name)))) as T; } catch {
+    const what = name === 'google' ? 'google' : 'portal';
+    throw new Error(`The stored ${what} connection could not be decrypted. TINA_SECRET_KEY is probably not the key it was saved with; restore the old key, or run "npm run admin -- ${what} disconnect" and connect again.`);
   }
 }
 
-export function writeVault(key: Buffer, v: Vault): void {
+export function writeVault<T = Vault>(key: Buffer, v: T, name: VaultName = 'portal'): void {
   mkdirSync(DATA_DIR, {recursive: true});
-  writeFileSync(`${file()}.tmp`, seal(key, JSON.stringify(v)), {mode: 0o600});
-  renameSync(`${file()}.tmp`, file());
+  writeFileSync(`${file(name)}.tmp`, seal(key, JSON.stringify(v)), {mode: 0o600});
+  renameSync(`${file(name)}.tmp`, file(name));
 }
 
-export const deleteVault = (): void => rmSync(file(), {force: true});
+export const deleteVault = (name: VaultName = 'portal'): void => rmSync(file(name), {force: true});

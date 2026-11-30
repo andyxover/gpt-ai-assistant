@@ -20,7 +20,9 @@ export interface Inbound {
   replyRef: unknown;
 }
 
-export interface Outbound { text: string; subject?: string }
+/** A file Tina sends to a person: a corrected document, for example. */
+export interface OutFile { filename: string; mime: string; data: Buffer }
+export interface Outbound { text: string; subject?: string; attachments?: OutFile[] }
 
 export interface ChannelAdapter {
   name: Channel;

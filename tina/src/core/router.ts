@@ -1,5 +1,6 @@
 import {appendFileSync, mkdirSync} from 'node:fs';
 import {join} from 'node:path';
+import type {Google} from '../google/client.js';
 import type {Portal} from '../portal/client.js';
 import {DATA_DIR, audit} from '../store.js';
 import type {Org} from '../types.js';
@@ -9,7 +10,7 @@ import {redeemCode, resolveUser} from './identity.js';
 import {firstTime, store} from './inbox.js';
 import type {ChannelAdapter, Inbound} from './types.js';
 
-export interface Deps { org: Org; model: ModelClient; adapters: Partial<Record<Inbound['channel'], ChannelAdapter>>; portal?: Portal; log?: (line: string) => void; /** runs after each answered message */ onAnswered?: () => void }
+export interface Deps { org: Org; model: ModelClient; adapters: Partial<Record<Inbound['channel'], ChannelAdapter>>; portal?: Portal; portalTina?: Portal; google?: Google; log?: (line: string) => void; /** runs after each answered message */ onAnswered?: () => void }
 export type Outcome = 'duplicate' | 'unverified' | 'paired' | 'unknown' | 'answered' | 'failed';
 
 const queues = new Map<string, Promise<unknown>>();
@@ -54,11 +55,11 @@ export async function handle(deps: Deps, msg: Inbound): Promise<Outcome> {
     const saved = store(msg, who.id);
     try {
       await adapter.typing?.(msg).catch(() => undefined);
-      const out = await runAgent(deps.model, {org: deps.org, user: who, channel: msg.channel, text: msg.text, subject: msg.subject, attachments: saved, history: history(who.id), portal: deps.portal});
-      await adapter.send(msg, {text: out.text, subject: msg.subject});
+      const out = await runAgent(deps.model, {org: deps.org, user: who, channel: msg.channel, text: msg.text, subject: msg.subject, attachments: saved, history: history(who.id), portal: deps.portal, portalTina: deps.portalTina, google: deps.google});
+      await adapter.send(msg, {text: out.text, subject: msg.subject, ...(out.files.length ? {attachments: out.files} : {})});
       const files = saved.length ? `\n[attachments: ${saved.map((a) => a.filename).join(', ')}]` : '';
-      remember(who.id, {role: 'user', text: `${msg.subject ? `Subject: ${msg.subject}\n` : ''}${msg.text}${files}`, at: msg.receivedAt, channel: msg.channel}, {role: 'assistant', text: out.text, at: new Date().toISOString(), channel: msg.channel});
-      logInteraction({at: msg.receivedAt, channel: msg.channel, user: who.id, attachments: saved.length, tools: out.toolsUsed, stop: out.stop, ms: Date.now() - started});
+      remember(who.id, {role: 'user', text: `${msg.subject ? `Subject: ${msg.subject}\n` : ''}${msg.text}${files}`, at: msg.receivedAt, channel: msg.channel}, {role: 'assistant', text: `${out.text}${out.files.length ? `\n[files sent: ${out.files.map((f) => f.filename).join(', ')}]` : ''}`, at: new Date().toISOString(), channel: msg.channel});
+      logInteraction({at: msg.receivedAt, channel: msg.channel, user: who.id, attachments: saved.length, sent: out.files.length, tools: out.toolsUsed, stop: out.stop, ms: Date.now() - started});
       deps.onAnswered?.();
       return 'answered';
     } catch (e) {

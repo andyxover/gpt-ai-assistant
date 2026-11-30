@@ -1,6 +1,6 @@
 import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import {audit} from '../store.js';
-import {type Vault, deleteVault, readVault, secretKey, vaultExists, writeVault} from './vault.js';
+import {type Vault, type VaultName, deleteVault, readVault, secretKey, vaultExists, writeVault} from './vault.js';
 
 /**
  * Tina's connection to the TCS portal. The portal already runs an MCP server with its own OAuth flow, in
@@ -8,12 +8,16 @@ import {type Vault, deleteVault, readVault, secretKey, vaultExists, writeVault} 
  * the principal signs in once, and from then on every call Tina makes runs in the portal as the principal,
  * under the portal's own permission checks and audit log. Tina holds no service account and no shared key.
  *
+ * There can be two such sign-ins, kept apart: the principal's ("principal"), and Tina's own school account
+ * ("tina"), which the portal sees and audits as Tina herself. Which one a call uses is decided in skill.ts.
+ *
  * Tokens never appear in logs, error messages or the audit trail.
  */
 export interface PortalTool { name: string; description: string; inputSchema: Record<string, unknown> }
 export interface PortalResult { text: string; isError: boolean }
 export interface PortalStatus { state: 'connected' | 'pending' | 'not_connected'; detail: string }
-export interface PortalOptions { mcpUrl: string; /** Tina's own public https address, needed only to sign in */ publicUrl?: string; key: Buffer; http?: typeof fetch; now?: () => number; toolsTtlMs?: number }
+export type PortalProfile = 'principal' | 'tina';
+export interface PortalOptions { /** whose sign-in this is; default the principal's */ profile?: PortalProfile; mcpUrl: string; /** Tina's own public https address, needed only to sign in */ publicUrl?: string; key: Buffer; http?: typeof fetch; now?: () => number; toolsTtlMs?: number }
 
 export const CALLBACK_PATH = '/oauth/portal/callback';
 export const CLIENT_NAME = 'Tina — Principal\'s Assistant';
@@ -38,12 +42,19 @@ export class Portal {
   private readonly ttl: number;
   private refreshing?: Promise<string>;
   private toolCache?: {at: number; tools: PortalTool[]};
+  readonly profile: PortalProfile;
+  private readonly store: VaultName;
+  /** the admin command for this sign-in, used in every message that tells someone what to run */
+  private readonly cmd: string;
 
   constructor(private readonly o: PortalOptions) {
     this.mcp = https(o.mcpUrl, 'PORTAL_MCP_URL', true);
     this.http = o.http ?? fetch;
     this.now = o.now ?? Date.now;
     this.ttl = o.toolsTtlMs ?? 10 * 60_000;
+    this.profile = o.profile ?? 'principal';
+    this.store = this.profile === 'tina' ? 'portal-tina' : 'portal';
+    this.cmd = `npm run admin -- portal connect${this.profile === 'tina' ? ' tina' : ''}`;
   }
 
   get redirectUri(): string {
@@ -51,8 +62,8 @@ export class Portal {
     return new URL(CALLBACK_PATH, https(this.o.publicUrl, 'TINA_PUBLIC_URL')).toString();
   }
 
-  private vault(): Vault { return readVault(this.o.key); }
-  private save(v: Vault): void { writeVault(this.o.key, v); }
+  private vault(): Vault { return readVault<Vault>(this.o.key, this.store); }
+  private save(v: Vault): void { writeVault(this.o.key, v, this.store); }
 
   private async json(url: URL | string, init: RequestInit, what: string): Promise<{status: number; body: any; headers: Headers}> {
     let res: Response;
@@ -108,24 +119,34 @@ export class Portal {
    * The portal sends the browser back here. Only a request carrying the exact `state` of the sign-in in progress
    * is acted on; anything else leaves that sign-in untouched, so junk requests to this public address cannot break it.
    */
+  /** Is this the sign-in this profile is waiting for? Lets the gateway hand a callback to the right profile. */
+  expects(state: string | null): boolean {
+    let p: Vault['pending'];
+    try { p = this.vault().pending; } catch { return false; }
+    const given = Buffer.from(state ?? '');
+    return Boolean(p) && given.length === Buffer.from(p!.state).length && timingSafeEqual(given, Buffer.from(p!.state));
+  }
+
   async completeCallback(q: URLSearchParams): Promise<{ok: boolean; message: string}> {
     const v = this.vault();
     const p = v.pending;
     const given = Buffer.from(q.get('state') ?? '');
-    if (!p || !v.client || given.length !== Buffer.from(p.state).length || !timingSafeEqual(given, Buffer.from(p.state))) return {ok: false, message: 'This sign-in link is not the one Tina is waiting for. Start again with: npm run admin -- portal connect'};
+    if (!p || !v.client || given.length !== Buffer.from(p.state).length || !timingSafeEqual(given, Buffer.from(p.state))) return {ok: false, message: `This sign-in link is not the one Tina is waiting for. Start again with: ${this.cmd}`};
     this.save({...v, pending: undefined}); // one use, whatever happens next
-    if (p.expiresAt < this.now()) return {ok: false, message: 'This sign-in link has expired. Start again with: npm run admin -- portal connect'};
+    if (p.expiresAt < this.now()) return {ok: false, message: `This sign-in link has expired. Start again with: ${this.cmd}`};
     if (q.get('error') || !q.get('code')) {
-      audit({at: new Date(this.now()).toISOString(), user: 'system', role: 'system', tool: 'portal:connect', args: {}, ok: false, error: 'sign-in was declined'});
+      audit({at: new Date(this.now()).toISOString(), user: 'system', role: 'system', tool: 'portal:connect', args: {profile: this.profile}, ok: false, error: 'sign-in was declined'});
       return {ok: false, message: 'The sign-in was not completed, so nothing was connected.'};
     }
     const t = await this.token(v.client, {grant_type: 'authorization_code', code: q.get('code')!, code_verifier: p.verifier, redirect_uri: v.client.redirectUri, client_id: v.client.clientId});
-    if (!t) return {ok: false, message: 'The portal did not accept the sign-in. Start again with: npm run admin -- portal connect'};
+    if (!t) return {ok: false, message: `The portal did not accept the sign-in. Start again with: ${this.cmd}`};
     const at = new Date(this.now()).toISOString();
     this.save({client: v.client, tokens: {...t, connectedAt: at, refreshedAt: at}});
     this.toolCache = undefined;
-    audit({at, user: 'system', role: 'system', tool: 'portal:connect', args: {portal: this.mcp.origin}, ok: true});
-    return {ok: true, message: 'Connected. Tina now acts in the TCS portal as the account that just signed in. If that was not the principal\'s account, run "npm run admin -- portal disconnect" and connect again.'};
+    audit({at, user: 'system', role: 'system', tool: 'portal:connect', args: {portal: this.mcp.origin, profile: this.profile}, ok: true});
+    return {ok: true, message: this.profile === 'tina'
+      ? 'Connected. Tina now looks things up in the TCS portal as the account that just signed in, which must be her own school account. If it was anyone else\'s, run "npm run admin -- portal disconnect tina" and connect again.'
+      : 'Connected. Tina now acts in the TCS portal as the account that just signed in. If that was not the principal\'s account, run "npm run admin -- portal disconnect" and connect again.'};
   }
 
   /** Token endpoint. Returns undefined when the grant is refused; never includes a token or a response body in an error. */
@@ -144,7 +165,7 @@ export class Portal {
    */
   private accessToken(force = false): Promise<string> {
     const v = this.vault();
-    if (!v.tokens || !v.client) throw new Error('Tina is not connected to the portal. An administrator can connect her with: npm run admin -- portal connect');
+    if (!v.tokens || !v.client) throw new Error(`Tina is not connected to the portal. An administrator can connect her with: ${this.cmd}`);
     if (!force && v.tokens.expiresAt - SKEW_MS > this.now()) return Promise.resolve(v.tokens.accessToken);
     this.refreshing ??= (async () => {
       const used = v.tokens!.refreshToken;
@@ -154,8 +175,8 @@ export class Portal {
       const latest = this.vault();
       if (latest.tokens && latest.tokens.refreshToken !== used && latest.tokens.expiresAt - SKEW_MS > this.now()) return latest.tokens.accessToken;
       this.save({...latest, tokens: undefined, lost: {at, reason: 'the portal no longer accepts the stored sign-in'}});
-      audit({at, user: 'system', role: 'system', tool: 'portal:connection_lost', args: {}, ok: false, error: 'refresh refused'});
-      throw new Error('The portal no longer accepts Tina\'s sign-in. An administrator needs to connect her again with: npm run admin -- portal connect');
+      audit({at, user: 'system', role: 'system', tool: 'portal:connection_lost', args: {profile: this.profile}, ok: false, error: 'refresh refused'});
+      throw new Error(`The portal no longer accepts Tina's sign-in. An administrator needs to connect her again with: ${this.cmd}`);
     })().finally(() => { this.refreshing = undefined; });
     return this.refreshing;
   }
@@ -220,16 +241,16 @@ export class Portal {
 
   /** Forget the sign-in on this machine. The portal has no way to revoke a token, so say so. */
   disconnect(): string {
-    const had = vaultExists();
-    deleteVault();
+    const had = vaultExists(this.store);
+    deleteVault(this.store);
     this.toolCache = undefined;
-    if (had) audit({at: new Date(this.now()).toISOString(), user: 'system', role: 'system', tool: 'portal:disconnect', args: {}, ok: true});
+    if (had) audit({at: new Date(this.now()).toISOString(), user: 'system', role: 'system', tool: 'portal:disconnect', args: {profile: this.profile}, ok: true});
     return had ? 'Tina has forgotten her portal sign-in and can no longer use it. Note: the portal offers no way to cancel a sign-in from this side. The copy held here is deleted and cannot be recovered; its short-lived part expires on its own within an hour.' : 'Tina was not connected.';
   }
 }
 
 /** The portal connection described by the environment, or undefined when the portal is not configured. */
-export function portalFromEnv(env: Record<string, string | undefined> = process.env): Portal | undefined {
+export function portalFromEnv(env: Record<string, string | undefined> = process.env, profile: PortalProfile = 'principal'): Portal | undefined {
   if (!env.PORTAL_MCP_URL) return undefined;
-  return new Portal({mcpUrl: env.PORTAL_MCP_URL, publicUrl: env.TINA_PUBLIC_URL, key: secretKey(env.TINA_SECRET_KEY)});
+  return new Portal({profile, mcpUrl: env.PORTAL_MCP_URL, publicUrl: env.TINA_PUBLIC_URL, key: secretKey(env.TINA_SECRET_KEY)});
 }

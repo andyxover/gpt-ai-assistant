@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Tina, the TCS principal's assistant: message gateway (Email, Telegram, Teams) and agent shell. No job-specific skills yet.",
+  "description": "Tina, the TCS principal's assistant: message gateway (Email, Telegram, Teams), the TCS portal, and her Google Workspace account (calendar, mail, Drive).",
   "scripts": {
     "test": "tsx --test --test-timeout=60000 test/*.test.ts",
     "typecheck": "tsc --noEmit",
@@ -16,6 +16,7 @@
     "@anthropic-ai/sdk": "^1.14.0",
     "exceljs": "^4.4.0",
     "imapflow": "^2.12.2",
+    "jszip": "^3.10.2",
     "mailparser": "^3.15.0",
     "mammoth": "^1.13.0",
     "nodemailer": "^10.6.1",
@@ -26,7 +27,6 @@
     "@types/mailparser": "^3.9.0",
     "@types/node": "^22.0.0",
     "@types/nodemailer": "^8.0.2",
-    "jszip": "^3.10.2",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0"
   }

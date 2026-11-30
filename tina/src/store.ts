@@ -16,7 +16,15 @@ export interface NotifyConfig { approval: 'required' | 'auto'; approverRoles: st
 export const loadNotifyConfig = (): NotifyConfig => readJson<NotifyConfig>(join(CONFIG_DIR, 'notifications.json'));
 
 /** Portal tools that only look things up. Anything not named here is treated as a change and needs the principal's confirmation. */
-export const loadPortalReadTools = (): Set<string> => new Set(readJson<{read: string[]}>(join(CONFIG_DIR, 'portal-tools.json')).read);
+export const loadPortalReadTools = (): Set<string> => loadPortalTools().read;
+/**
+ * `read`: look-ups (see above). `asPrincipal`: look-ups that must be made with the principal's own sign-in even
+ * when Tina has her own portal account, because the answer depends on who is asking.
+ */
+export function loadPortalTools(): {read: Set<string>; asPrincipal: Set<string>} {
+  const j = readJson<{read: string[]; asPrincipal?: string[]}>(join(CONFIG_DIR, 'portal-tools.json'));
+  return {read: new Set(j.read), asPrincipal: new Set(j.asPrincipal ?? [])};
+}
 
 export interface AuditEntry { at: string; user: string; role: string; tool: string; args: unknown; ok: boolean; result?: string; error?: string }
 /** Append-only audit trail: who asked, what was run, and what happened. */
