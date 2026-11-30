@@ -167,6 +167,14 @@ The person sends the code to Tina on Telegram or Teams, and that account is link
 
 ### Teams specifics
 
+The Teams app package (what an administrator uploads in the Teams admin centre) is built on the server from `TEAMS_APP_ID` and `TINA_PUBLIC_URL` in `.env`:
+
+```bash
+bash /opt/tina/tina/deploy/teams/make-app.sh   # writes /tmp/tina-teams.zip
+```
+
+The manifest (`deploy/teams/manifest.template.json`) was written from memory of Microsoft's schema and has not been uploaded to a real tenant yet.
+
 - Incoming calls must carry a token signed by the Bot Framework Connector, issued for this bot, matching the activity's `serviceUrl`, on the Teams channel, **from the configured tenant**. Anything else gets a 401 and is logged with the reason.
 - People are identified by their Entra object ID, so renaming a display name changes nothing.
 - Tina can only start a Teams message to someone who has messaged her at least once.
