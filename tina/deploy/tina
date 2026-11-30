@@ -20,6 +20,8 @@ tina logs [lines]          follow what she is doing
 tina doctor                check keys, mailbox and channels
 tina admin pair <userId>   issue a chat pairing code
 tina admin link email <address> <userId>
+tina admin staff import <file.csv>   add many people at once; each line: email,name,role
+tina admin staff list
 tina admin outbox | approve all | cancel <id> | retry
 tina update                pull the latest code and restart
 tina backup                save data and keys to /root

@@ -158,6 +158,8 @@ Keys live only in `.env` or the host's environment, never in the repository.
 ```bash
 npm run admin -- pair teacher.1                               # 6-digit code, valid 30 minutes, single use
 npm run admin -- link email someone@school.example teacher.1  # register a mailbox
+npm run admin -- staff import staff.csv                       # many people at once; each line: email,name,role (role defaults to teacher)
+npm run admin -- staff list
 npm run admin -- outbox | approve all | cancel M003 | retry
 ```
 

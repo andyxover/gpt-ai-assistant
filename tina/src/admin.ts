@@ -1,4 +1,6 @@
-import {issueCode, link} from './core/identity.js';
+import {readFileSync} from 'node:fs';
+import {issueCode, link, resolveUser} from './core/identity.js';
+import {importStaff, readStaffList, saveStaff} from './staff.js';
 import {allDrafts, decide, retryFailed} from './core/outbox.js';
 import {createServer} from 'node:http';
 import {createInterface} from 'node:readline';
@@ -16,6 +18,18 @@ if (cmd === 'pair' && a) {
 } else if (cmd === 'link' && (a === 'email' || a === 'telegram' || a === 'teams') && b && c) {
   link(org, a, b, c);
   console.log(`Registered ${a}:${b} → ${c}`);
+} else if (cmd === 'staff' && a === 'import' && b) {
+  // One person per line: email,name,role. Adds them to the staff list and registers their email address.
+  try {
+    const plan = readStaffList(readFileSync(b, 'utf8'));
+    if (plan.problems.length) throw new Error(`Nothing was changed. Fix these and run it again:\n${plan.problems.join('\n')}`);
+    if (!plan.rows.length) throw new Error('The file has no people in it. Each line is: email,name,role');
+    const r = importStaff(org, plan.rows, (e) => resolveUser(org, 'email', e));
+    saveStaff(r);
+    console.log(`${plan.rows.length} people on the list: ${r.added.length} added, ${r.updated.length} updated, ${plan.rows.length - r.added.length - r.updated.length} unchanged. Their email addresses are registered.\nRestart Tina for the new staff list to take effect: tina restart`);
+  } catch (e) { console.error(e instanceof Error ? e.message : e); process.exit(1); }
+} else if (cmd === 'staff' && a === 'list') {
+  console.log(org.users.map((u) => `${u.id} | ${u.name} | ${u.role}`).join('\n'));
 } else if (cmd === 'portal' && (a === 'connect' || a === 'status' || a === 'disconnect')) {
   // `portal connect` is the principal's sign-in; `portal connect tina` is Tina's own portal account.
   try {
@@ -72,5 +86,5 @@ if (cmd === 'pair' && a) {
 } else if (cmd === 'retry') {
   console.log(`Queued again: ${retryFailed().map((d) => d.id).join(', ') || 'none'}`);
 } else {
-  console.log('Usage:\n  npm run admin -- pair <userId>\n  npm run admin -- link email <address> <userId>\n  npm run admin -- outbox [all]                  list messages awaiting approval or sending\n  npm run admin -- approve <id…|all>\n  npm run admin -- cancel <id…|all>\n  npm run admin -- retry                         resend failed messages\n  npm run admin -- portal connect|status|disconnect          the principal\'s TCS portal sign-in\n  npm run admin -- portal connect|status|disconnect tina     Tina\'s own portal account, for general look-ups\n  npm run admin -- google connect [--loopback]|status|disconnect   Tina\'s own Google account');
+  console.log('Usage:\n  npm run admin -- pair <userId>\n  npm run admin -- link email <address> <userId>\n  npm run admin -- staff import <file.csv>       add many people at once; each line: email,name,role\n  npm run admin -- staff list\n  npm run admin -- outbox [all]                  list messages awaiting approval or sending\n  npm run admin -- approve <id…|all>\n  npm run admin -- cancel <id…|all>\n  npm run admin -- retry                         resend failed messages\n  npm run admin -- portal connect|status|disconnect          the principal\'s TCS portal sign-in\n  npm run admin -- portal connect|status|disconnect tina     Tina\'s own portal account, for general look-ups\n  npm run admin -- google connect [--loopback]|status|disconnect   Tina\'s own Google account');
 }

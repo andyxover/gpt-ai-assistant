@@ -9,7 +9,8 @@ export const DATA_DIR = process.env.TINA_DATA_DIR ?? join(ROOT, 'data');
 const CONFIG_DIR = process.env.TINA_CONFIG_DIR ?? join(ROOT, 'config');
 
 const readJson = <T>(file: string): T => JSON.parse(readFileSync(file, 'utf8')) as T;
-export const loadOrg = (): Org => readJson<Org>(join(CONFIG_DIR, 'org.json'));
+export const orgFile = (): string => join(CONFIG_DIR, 'org.json');
+export const loadOrg = (): Org => readJson<Org>(orgFile());
 
 /** Who may approve outgoing messages, and which channel to prefer when starting a message to someone. */
 export interface NotifyConfig { approval: 'required' | 'auto'; approverRoles: string[]; channelPreference: string[] }
