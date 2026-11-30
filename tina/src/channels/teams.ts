@@ -37,6 +37,15 @@ export interface TeamsActivity {
   attachments?: TeamsAttachment[];
 }
 interface Jwk { kid?: string; kty?: string; n?: string; e?: string; endorsements?: string[] }
+/**
+ * Teams runs the lines of a plain-text message together, so a reply with a list arrives as one paragraph.
+ * Send the text as escaped HTML with explicit line breaks instead; nothing in it is treated as markup.
+ */
+export function body(text: string): {text: string; textFormat: 'xml'} {
+  const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return {text: esc.replace(/\r?\n/g, '<br>'), textFormat: 'xml'};
+}
+
 interface Ref { serviceUrl: string; conversationId: string }
 
 const b64json = (s: string): any => JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
@@ -177,21 +186,21 @@ export class Teams implements ChannelAdapter {
     if (a.value?.action !== 'accept' || o.expires < this.now()) return true;
     if (!up?.uploadUrl || !/^https:\/\//.test(up.uploadUrl)) throw new Error('teams file upload: no https upload address was given');
     const r = await this.http(up.uploadUrl, {method: 'PUT', headers: {'content-type': 'application/octet-stream', 'content-length': String(data.length), 'content-range': `bytes 0-${data.length - 1}/${data.length}`}, body: new Uint8Array(data)});
-    if (!r.ok) { await this.post(o.ref, undefined, {type: 'message', text: `I could not put "${o.filename}" in your OneDrive (${r.status}). Ask me to send it again.`, textFormat: 'plain'}); throw new Error(`teams file upload failed: ${r.status}`); }
+    if (!r.ok) { await this.post(o.ref, undefined, {type: 'message', ...body(`I could not put "${o.filename}" in your OneDrive (${r.status}). Ask me to send it again.`)}); throw new Error(`teams file upload failed: ${r.status}`); }
     await this.post(o.ref, undefined, {type: 'message', attachments: [{contentType: FILE_CARD, contentUrl: up.contentUrl, name: up.name ?? o.filename, content: {uniqueId: up.uniqueId, fileType: up.fileType ?? o.filename.split('.').pop()}}]});
     return true;
   }
 
   async send(to: Inbound, msg: Outbound): Promise<void> {
     const ref = to.replyRef as Ref & {activityId: string};
-    for (const part of chunk(msg.text, 4000)) await this.post(ref, ref.activityId, {type: 'message', text: part, textFormat: 'plain', replyToId: ref.activityId});
+    for (const part of chunk(msg.text, 4000)) await this.post(ref, ref.activityId, {type: 'message', ...body(part), replyToId: ref.activityId});
     for (const f of msg.attachments ?? []) await this.offer({serviceUrl: ref.serviceUrl, conversationId: ref.conversationId}, to.senderKey, f);
   }
   /** `address` is the person's Entra object id. Works only once they have messaged Tina, because Teams needs their conversation. */
   async push(address: string, msg: Outbound): Promise<void> {
     const ref = loadRefs()[address.toLowerCase()];
     if (!ref) throw new Error('this person has not messaged Tina in Teams yet, so there is no conversation to write to');
-    for (const part of chunk(msg.text, 4000)) await this.post(ref, undefined, {type: 'message', text: part, textFormat: 'plain'});
+    for (const part of chunk(msg.text, 4000)) await this.post(ref, undefined, {type: 'message', ...body(part)});
     for (const f of msg.attachments ?? []) await this.offer(ref, address, f);
   }
   async typing(to: Inbound): Promise<void> {

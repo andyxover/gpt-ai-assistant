@@ -106,7 +106,7 @@ test('Teams: a staff member pairs, is answered in the same conversation, and fil
   assert.equal(first.url, `${SERVICE}v3/conversations/a%3Aconv1/activities/1`);
   assert.equal(first.method, 'POST');
   assert.equal(first.auth, 'Bearer bot-token-1');
-  assert.deepEqual([first.body.type, first.body.textFormat, first.body.replyToId], ['message', 'plain', '1']);
+  assert.deepEqual([first.body.type, first.body.textFormat, first.body.replyToId], ['message', 'xml', '1']);
   assert.match(first.body.text, /6-digit pairing code/);
   // the token came from the school's own tenant, by client credentials, for the Bot Framework scope
   const tokenCall = ms.calls.find((c) => c.url.startsWith('https://login.microsoftonline.com/'))!;
@@ -172,4 +172,9 @@ test('Teams: a rejected secret and a failed send are reported, not swallowed', a
   const down = new Teams(CFG, (async (url: any, init?: any) => (String(url).startsWith(SERVICE) ? new Response('{"error":{"code":"ServiceError"}}', {status: 500}) : ms.http(url, init))) as typeof fetch, () => NOW);
   const m = (await down.toInbound(activity('20')))!;
   await assert.rejects(down.send(m, {text: 'hi'}), /teams send failed: 500/);
+});
+
+test('Teams text: lines stay on separate lines and nothing the model wrote is treated as markup', async () => {
+  const {body} = await import('../src/channels/teams.js');
+  assert.deepEqual(body('I can help with:\n- Meetings\r\n- Messages <b>&</b> more'), {text: 'I can help with:<br>- Meetings<br>- Messages &lt;b&gt;&amp;&lt;/b&gt; more', textFormat: 'xml'});
 });
