@@ -46,6 +46,8 @@ export interface Probes {
   portal?(): Promise<{server: string; connected: boolean; detail: string; tools?: string[]}>;
   /** Tina's own portal account, used for general look-ups */
   portalTina?(): Promise<{connected: boolean; detail: string}>;
+  /** how many staff have connected their own portal account, out of how many could */
+  portalStaff?(): Promise<{connected: number; of: number}>;
   /** Tina's Google account: is she signed in, and can she reach what has been shared with her */
   google?(): Promise<GoogleProbe>;
 }
@@ -110,6 +112,12 @@ export async function runChecks(env: Env, probe: Probes): Promise<Check[]> {
         const r = await probe.portalTina();
         add('Portal as Tina', r.connected ? 'ok' : 'warn', r.connected ? `${r.detail} General look-ups are made under Tina's own portal account.` : `${r.detail} Optional: until Tina's own portal account is connected, every look-up is made as the principal. Connect with: npm run admin -- portal connect tina`);
       } catch (e) { add('Portal as Tina', 'fail', e instanceof Error ? e.message : String(e)); }
+    }
+    if (keyOk && probe.portalStaff) {
+      try {
+        const r = await probe.portalStaff();
+        add('Portal as staff', 'ok', `${r.connected} of ${r.of} staff have connected their own portal account. Each asks Tina to "connect my portal"; she answers them only with what their own account may see.`);
+      } catch (e) { add('Portal as staff', 'fail', e instanceof Error ? e.message : String(e)); }
     }
   }
 
@@ -190,6 +198,13 @@ async function main(): Promise<void> {
     portalTina: async () => {
       const s = new Portal({profile: 'tina', mcpUrl: env.PORTAL_MCP_URL!, publicUrl: env.TINA_PUBLIC_URL, key: secretKey(env.TINA_SECRET_KEY)}).status();
       return {connected: s.state === 'connected', detail: s.detail};
+    },
+    portalStaff: async () => {
+      const {staffPortalsFromEnv} = await import('./portal/staff.js');
+      const org = loadOrg();
+      const staff = staffPortalsFromEnv(() => org, env);
+      if (!staff) throw new Error('Staff cannot connect their own portal account until TINA_PUBLIC_URL is Tina\'s public https address.');
+      return {connected: staff.connected().length, of: org.users.filter((u) => u.role !== 'principal').length};
     },
     google: async () => {
       const g = googleFromEnv(env)!;

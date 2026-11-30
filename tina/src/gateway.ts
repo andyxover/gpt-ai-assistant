@@ -9,6 +9,7 @@ import {Telegram} from './channels/telegram.js';
 import {type Deps, handle} from './core/router.js';
 import {GOOGLE_CALLBACK, googleFromEnv} from './google/client.js';
 import {CALLBACK_PATH, portalFromEnv} from './portal/client.js';
+import {type HttpAnswer, START_PATH, staffPortalsFromEnv} from './portal/staff.js';
 import {type OutboundDeps, flush, tick} from './outbound.js';
 import {loadNotifyConfig, loadOrg} from './store.js';
 
@@ -21,8 +22,9 @@ const MAX_BODY = 1024 * 1024; // a Teams activity is small; files are fetched se
  *   Telegram  TELEGRAM_BOT_TOKEN                                  (long polling; no public URL needed)
  *   Teams     TEAMS_APP_ID + TEAMS_APP_PASSWORD + TEAMS_TENANT_ID (webhook at POST /webhooks/teams; needs public HTTPS)
  *   Email     EMAIL_ADDRESS + EMAIL_PASSWORD + EMAIL_IMAP_HOST + EMAIL_SMTP_HOST (IMAP polling)
- * and, when PORTAL_MCP_URL is set, the TCS portal connections (the principal's sign-in and Tina's own;
- * each comes back to GET /oauth/portal/callback; needs public HTTPS),
+ * and, when PORTAL_MCP_URL is set, the TCS portal connections (the principal's sign-in, Tina's own, and each
+ * member of staff's own, started from GET/POST /oauth/portal/start; all come back to GET /oauth/portal/callback;
+ * needs public HTTPS),
  * and, when GOOGLE_OAUTH_* and TINA_GOOGLE_ACCOUNT are set, Tina's own Google account
  * (the sign-in comes back to GET /oauth/google/callback, or is finished from the admin command).
  */
@@ -32,6 +34,8 @@ try {
   deps.portal = portalFromEnv(env, 'principal'); deps.portalTina = portalFromEnv(env, 'tina');
   if (deps.portal) log(`Portal as the principal: ${deps.portal.status().detail}`);
   if (deps.portalTina) log(`Portal as Tina: ${deps.portalTina.status().detail}`);
+  deps.staffPortals = staffPortalsFromEnv(() => deps.org, env);
+  if (deps.staffPortals) log(`Portal as staff themselves: ${deps.staffPortals.connected().length} connected`);
 } catch (e) { log(`Portal disabled: ${e instanceof Error ? e.message : e}`); }
 try { deps.google = googleFromEnv(env); if (deps.google) log(`Google: ${deps.google.status().detail}`); } catch (e) { log(`Google disabled: ${e instanceof Error ? e.message : e}`); }
 
@@ -87,14 +91,33 @@ createServer((req, res) => {
     // two portal sign-ins share one address; the one-time `state` says which of them this is
     ? ([deps.portalTina, deps.portal].find((p) => p?.expects(url.searchParams.get('state'))) ?? deps.portal)
     : url.pathname === GOOGLE_CALLBACK ? deps.google : undefined;
-  if (req.method === 'GET' && signIn) {
+  // A member of staff connecting their own portal account: Tina's page that names them, its Continue button, and
+  // the portal sending them back. Anything that is not one of these falls through to the routes below.
+  if ((url.pathname === START_PATH || url.pathname === CALLBACK_PATH) && deps.staffPortals && (req.method === 'GET' || (req.method === 'POST' && url.pathname === START_PATH))) {
+    const staff = deps.staffPortals;
+    const answer = (a: HttpAnswer) => { res.writeHead(a.status, a.headers); res.end(a.body); };
+    const failed = (e: unknown) => { log(`[portal] staff sign-in page failed: ${e instanceof Error ? e.message : e}`); if (!res.headersSent) { res.writeHead(500, {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store'}); res.end('Something went wrong. Ask Tina for a new link.'); } };
+    if (req.method === 'POST') {
+      const chunks: Buffer[] = []; let size = 0;
+      req.on('data', (c: Buffer) => { size += c.length; if (size > 4096) { res.writeHead(413); res.end(); req.destroy(); } else chunks.push(c); });
+      req.on('end', () => { if (size <= 4096) void staff.http('POST', url, new URLSearchParams(Buffer.concat(chunks).toString('utf8'))).then((a) => answer(a ?? {status: 404, headers: {}, body: ''}), failed); });
+      return;
+    }
+    void staff.http('GET', url).then((a) => {
+      if (a) { if (url.pathname === CALLBACK_PATH) log(`[portal] staff sign-in ${a.status === 200 ? 'completed' : 'not completed'}`); answer(a); return; }
+      if (url.pathname === CALLBACK_PATH) finishSignIn(); else { res.writeHead(404); res.end(); }
+    }, failed);
+    return;
+  }
+  if (req.method === 'GET' && signIn) { finishSignIn(); return; }
+  function finishSignIn(): void {
+    if (!signIn) { res.writeHead(404); res.end(); return; }
     const what = url.pathname === GOOGLE_CALLBACK ? 'google' : 'portal';
     void signIn.completeCallback(url.searchParams).then((r) => r, (e) => ({ok: false, message: `The connection could not be completed: ${e instanceof Error ? e.message : e}`})).then((r) => {
       log(`[${what}] sign-in ${r.ok ? 'completed' : 'not completed'}`);
       res.writeHead(r.ok ? 200 : 400, {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer'});
       res.end(`${r.message}\n\nYou can close this window.`);
     });
-    return;
   }
   if (req.method === 'POST' && req.url === '/webhooks/teams' && teams) {
     const chunks: Buffer[] = []; let size = 0;

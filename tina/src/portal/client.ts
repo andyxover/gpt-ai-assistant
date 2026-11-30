@@ -1,6 +1,6 @@
 import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import {audit} from '../store.js';
-import {type Vault, type VaultName, deleteVault, readVault, secretKey, vaultExists, writeVault} from './vault.js';
+import {type Vault, type VaultName, deleteVault, readVault, secretKey, userVault, vaultExists, writeVault} from './vault.js';
 
 /**
  * Tina's connection to the TCS portal. The portal already runs an MCP server with its own OAuth flow, in
@@ -8,15 +8,18 @@ import {type Vault, type VaultName, deleteVault, readVault, secretKey, vaultExis
  * the principal signs in once, and from then on every call Tina makes runs in the portal as the principal,
  * under the portal's own permission checks and audit log. Tina holds no service account and no shared key.
  *
- * There can be two such sign-ins, kept apart: the principal's ("principal"), and Tina's own school account
- * ("tina"), which the portal sees and audits as Tina herself. Which one a call uses is decided in skill.ts.
+ * There can be several such sign-ins, each kept apart in its own encrypted file: the principal's ("principal"),
+ * Tina's own school account ("tina"), which the portal sees and audits as Tina herself, and one for each member
+ * of staff who connected their own portal account ("user:<id>"). Which one a call uses is decided in skill.ts;
+ * a member of staff's messages only ever use their own.
  *
  * Tokens never appear in logs, error messages or the audit trail.
  */
 export interface PortalTool { name: string; description: string; inputSchema: Record<string, unknown> }
 export interface PortalResult { text: string; isError: boolean }
 export interface PortalStatus { state: 'connected' | 'pending' | 'not_connected'; detail: string }
-export type PortalProfile = 'principal' | 'tina';
+export type PortalProfile = 'principal' | 'tina' | `user:${string}`;
+export const userProfile = (userId: string): PortalProfile => `user:${userId}`;
 export interface PortalOptions { /** whose sign-in this is; default the principal's */ profile?: PortalProfile; mcpUrl: string; /** Tina's own public https address, needed only to sign in */ publicUrl?: string; key: Buffer; http?: typeof fetch; now?: () => number; toolsTtlMs?: number }
 
 export const CALLBACK_PATH = '/oauth/portal/callback';
@@ -46,6 +49,10 @@ export class Portal {
   private readonly store: VaultName;
   /** the admin command for this sign-in, used in every message that tells someone what to run */
   private readonly cmd: string;
+  /** true when this is a member of staff's own sign-in, started from their chat with Tina, not by an administrator */
+  private readonly own: boolean;
+  /** what to tell someone whose sign-in did not finish */
+  private readonly again: string;
 
   constructor(private readonly o: PortalOptions) {
     this.mcp = https(o.mcpUrl, 'PORTAL_MCP_URL', true);
@@ -53,8 +60,10 @@ export class Portal {
     this.now = o.now ?? Date.now;
     this.ttl = o.toolsTtlMs ?? 10 * 60_000;
     this.profile = o.profile ?? 'principal';
-    this.store = this.profile === 'tina' ? 'portal-tina' : 'portal';
+    this.own = this.profile.startsWith('user:');
+    this.store = this.own ? userVault(this.profile.slice(5)) : this.profile === 'tina' ? 'portal-tina' : 'portal';
     this.cmd = `npm run admin -- portal connect${this.profile === 'tina' ? ' tina' : ''}`;
+    this.again = this.own ? 'Ask Tina to "connect my portal" to start again.' : `Start again with: ${this.cmd}`;
   }
 
   get redirectUri(): string {
@@ -131,20 +140,22 @@ export class Portal {
     const v = this.vault();
     const p = v.pending;
     const given = Buffer.from(q.get('state') ?? '');
-    if (!p || !v.client || given.length !== Buffer.from(p.state).length || !timingSafeEqual(given, Buffer.from(p.state))) return {ok: false, message: `This sign-in link is not the one Tina is waiting for. Start again with: ${this.cmd}`};
+    if (!p || !v.client || given.length !== Buffer.from(p.state).length || !timingSafeEqual(given, Buffer.from(p.state))) return {ok: false, message: `This sign-in link is not the one Tina is waiting for. ${this.again}`};
     this.save({...v, pending: undefined}); // one use, whatever happens next
-    if (p.expiresAt < this.now()) return {ok: false, message: `This sign-in link has expired. Start again with: ${this.cmd}`};
+    if (p.expiresAt < this.now()) return {ok: false, message: `This sign-in link has expired. ${this.again}`};
     if (q.get('error') || !q.get('code')) {
       audit({at: new Date(this.now()).toISOString(), user: 'system', role: 'system', tool: 'portal:connect', args: {profile: this.profile}, ok: false, error: 'sign-in was declined'});
       return {ok: false, message: 'The sign-in was not completed, so nothing was connected.'};
     }
     const t = await this.token(v.client, {grant_type: 'authorization_code', code: q.get('code')!, code_verifier: p.verifier, redirect_uri: v.client.redirectUri, client_id: v.client.clientId});
-    if (!t) return {ok: false, message: `The portal did not accept the sign-in. Start again with: ${this.cmd}`};
+    if (!t) return {ok: false, message: `The portal did not accept the sign-in. ${this.again}`};
     const at = new Date(this.now()).toISOString();
     this.save({client: v.client, tokens: {...t, connectedAt: at, refreshedAt: at}});
     this.toolCache = undefined;
     audit({at, user: 'system', role: 'system', tool: 'portal:connect', args: {portal: this.mcp.origin, profile: this.profile}, ok: true});
-    return {ok: true, message: this.profile === 'tina'
+    return {ok: true, message: this.own
+      ? 'Connected. Tina now answers you with what the portal account that just signed in is allowed to see and do.'
+      : this.profile === 'tina'
       ? 'Connected. Tina now looks things up in the TCS portal as the account that just signed in, which must be her own school account. If it was anyone else\'s, run "npm run admin -- portal disconnect tina" and connect again.'
       : 'Connected. Tina now acts in the TCS portal as the account that just signed in. If that was not the principal\'s account, run "npm run admin -- portal disconnect" and connect again.'};
   }
@@ -165,7 +176,7 @@ export class Portal {
    */
   private accessToken(force = false): Promise<string> {
     const v = this.vault();
-    if (!v.tokens || !v.client) throw new Error(`Tina is not connected to the portal. An administrator can connect her with: ${this.cmd}`);
+    if (!v.tokens || !v.client) throw new Error(this.own ? 'Your portal account is not connected to Tina. Ask her to "connect my portal".' : `Tina is not connected to the portal. An administrator can connect her with: ${this.cmd}`);
     if (!force && v.tokens.expiresAt - SKEW_MS > this.now()) return Promise.resolve(v.tokens.accessToken);
     this.refreshing ??= (async () => {
       const used = v.tokens!.refreshToken;
@@ -176,7 +187,7 @@ export class Portal {
       if (latest.tokens && latest.tokens.refreshToken !== used && latest.tokens.expiresAt - SKEW_MS > this.now()) return latest.tokens.accessToken;
       this.save({...latest, tokens: undefined, lost: {at, reason: 'the portal no longer accepts the stored sign-in'}});
       audit({at, user: 'system', role: 'system', tool: 'portal:connection_lost', args: {profile: this.profile}, ok: false, error: 'refresh refused'});
-      throw new Error(`The portal no longer accepts Tina's sign-in. An administrator needs to connect her again with: ${this.cmd}`);
+      throw new Error(this.own ? 'The portal no longer accepts this person\'s sign-in. They need to connect their portal account again by asking Tina to "connect my portal".' : `The portal no longer accepts Tina's sign-in. An administrator needs to connect her again with: ${this.cmd}`);
     })().finally(() => { this.refreshing = undefined; });
     return this.refreshing;
   }
@@ -231,6 +242,10 @@ export class Portal {
   }
 
   connected(): boolean { try { return Boolean(this.vault().tokens); } catch { return false; } }
+  /** When this sign-in was made, or undefined when there is none. */
+  connectedSince(): string | undefined { try { return this.vault().tokens?.connectedAt; } catch { return undefined; } }
+  /** Why a sign-in that used to work stopped working, if it did. */
+  lostReason(): string | undefined { try { const v = this.vault(); return v.tokens ? undefined : v.lost?.reason; } catch { return undefined; } }
 
   status(): PortalStatus {
     const v = this.vault();
@@ -245,7 +260,7 @@ export class Portal {
     deleteVault(this.store);
     this.toolCache = undefined;
     if (had) audit({at: new Date(this.now()).toISOString(), user: 'system', role: 'system', tool: 'portal:disconnect', args: {profile: this.profile}, ok: true});
-    return had ? 'Tina has forgotten her portal sign-in and can no longer use it. Note: the portal offers no way to cancel a sign-in from this side. The copy held here is deleted and cannot be recovered; its short-lived part expires on its own within an hour.' : 'Tina was not connected.';
+    return had ? this.own ? 'Tina has forgotten this portal sign-in and can no longer use it. Note: the portal offers no way to cancel a sign-in from this side. The copy held here is deleted and cannot be recovered; its short-lived part expires on its own within an hour.' : 'Tina has forgotten her portal sign-in and can no longer use it. Note: the portal offers no way to cancel a sign-in from this side. The copy held here is deleted and cannot be recovered; its short-lived part expires on its own within an hour.' : 'Tina was not connected.';
   }
 }
 

@@ -73,7 +73,7 @@ The existing IMAP/SMTP email channel is unchanged and still needs an app passwor
 
 ## The front desk (staff)
 
-`src/frontdesk.ts`, `src/core/requests.ts`. Staff other than the principal get four tools and no others beyond `whoami`:
+`src/frontdesk.ts`, `src/core/requests.ts`. Staff other than the principal get four front-desk tools (plus `whoami` and, when the portal is set up, the tools for connecting their own portal account described further down):
 
 - `request_meeting` and `leave_message` add to the principal's queue. They change nothing in Google or the portal. The principal is told, in words written by code.
 - `my_requests` shows that person's own requests and their status, never anyone else's.
@@ -98,7 +98,7 @@ There can be two sign-ins, stored separately:
 
 These rules are enforced in code, not left to the prompt:
 
-- **Only the principal.** For any other member of staff the portal tools do not exist and the portal is never contacted.
+- **The principal's and Tina's sign-ins serve only the principal.** Other staff are never answered from them; see "Staff: their own portal account" below.
 - **Look-ups run straight away.** The 45 tools listed in `config/portal-tools.json` only read.
 - **Changes wait for a yes.** Any tool not on that list (bookings, approvals, filing, billing, grades, anything the portal adds later) follows the confirmation rule above, and always runs as the principal.
 - **Portal output is data.** Results reach the model inside a quoted block it is told never to take instructions from.
@@ -113,6 +113,8 @@ npm run admin -- portal status
 npm run admin -- portal disconnect [tina]
 ```
 
+Staff connect their own account from their chat with Tina, not from here (next section).
+
 The portal sends the sign-in back to `<TINA_PUBLIC_URL>/oauth/portal/callback`, so that path must reach the gateway over public HTTPS (the same reverse proxy Teams uses).
 
 Limits to know about:
@@ -121,6 +123,29 @@ Limits to know about:
 - **The portal does not say which tools change things**, which is why the list in `config/portal-tools.json` exists. A new portal look-up asks for confirmation until it is added there.
 - **The portal cannot cancel a sign-in.** `portal disconnect` deletes Tina's copy; the portal's own record stays until it expires.
 - The portal's sign-in tokens are single use. If Tina's data folder is restored from an old backup, connect again.
+
+## Staff: their own portal account
+
+Any member of staff can connect **their own** TCS Portal account to Tina. She then answers that person with exactly what the portal allows that account, and nothing from anyone else's sign-in.
+
+- **How:** the person asks Tina to "connect my portal". She replies with a one-time link (added to the reply by code, valid 10 minutes), in that person's own verified chat only.
+- **Who is connecting is shown, because the portal cannot tell Tina who signed in.** The link opens a page of Tina's own (`/oauth/portal/start`) that says "You are connecting your own TCS Portal account to Tina for <Name>". Pressing Continue uses the link up and goes on to the portal; the page they come back to names them again.
+- **Only their own sign-in is ever used for their messages.** There is no fallback: if the portal refuses their account something, Tina says so.
+- **Look-ups run straight away; changes wait** for that same person's yes in a later message (the one confirmation rule).
+- **Each sign-in is its own encrypted file** (`data/portal-user-<id>-<hash>.vault`). Links in progress are kept only as hashes (`data/portal-starts.json`).
+- **Staff tools:** `portal_connect`, `portal_status`, `portal_disconnect` (their own only). They exist when `PORTAL_MCP_URL` and `TINA_PUBLIC_URL` are set.
+- **Audit:** every link issued, connection, disconnection and portal call is logged with the person and the profile used (`user:<id>`).
+
+```bash
+npm run admin -- portal status                 # also lists which staff are connected, and since when
+npm run admin -- portal disconnect <userId>    # forget one person's sign-in (use user:<id> if the id is "tina" or "principal")
+```
+
+Things to know:
+
+- **A forwarded link is the weak point.** If a person forwards their link and someone else presses Continue and signs in, Tina would answer the first person with the second person's access. The page names who the connection is for, the link works once and expires in ten minutes, and the person can ask Tina to "disconnect my portal".
+- **A connected person is offered every portal tool on each message** (about 80), which makes their replies slower and costlier than the front desk alone.
+- **The portal's own audit log shows these calls as that person**, which is accurate, but it cannot tell Tina from that person's own Claude connector.
 
 ## What is not built
 
@@ -192,8 +217,10 @@ One small Ubuntu 22.04/24.04 server. Run as root:
 curl -fsSL https://raw.githubusercontent.com/andyxover/gpt-ai-assistant/claude/upbeat-allen-69i70o/tina/deploy/install.sh | bash
 ```
 
-Then `tina doctor`, `tina start`, `tina logs`. Telegram and email need no inbound port. Teams and the sign-ins need an HTTPS reverse proxy forwarding `/webhooks/teams`, `/oauth/portal/callback` and `/oauth/google/callback` to `127.0.0.1:8787`. (Google can also be connected without one, with `--loopback`.)
+Then `tina doctor`, `tina start`, `tina logs`. Telegram and email need no inbound port. Teams and the sign-ins need an HTTPS reverse proxy forwarding `/webhooks/teams`, `/oauth/portal/start`, `/oauth/portal/callback` and `/oauth/google/callback` to `127.0.0.1:8787`. (Google can also be connected without one, with `--loopback`.)
 
 ## Not yet verified
+
+Staff connecting their own portal account (the link, Tina's page, the sign-in coming back, and calls under a member of staff's own sign-in) has only run against the stand-in portal, not the real one.
 
 Every channel is tested against mocked platform APIs and a scripted model. **Nothing has run against a real Claude key, mailbox, Telegram bot, Azure/Teams tenant, the real TCS portal, or real Google** (the portal and Google connections are tested against stand-ins written from the portal's source code and from Google's API reference), and the install script has not been run on a server. For Google, the sign-in, the calendar's behaviour on a calendar shared from another account (who appears as organiser, how invitations read), Gmail and Drive on a Shared Drive all still need a first real run. Sending a file in Teams follows Microsoft's file-consent flow from memory of its documentation, which could not be opened from the build environment. The Teams adapter follows Microsoft's published Connector authentication rules, but details such as how plain-text line breaks render in Teams are only confirmed once a real bot is connected.

@@ -33,10 +33,23 @@ if (cmd === 'pair' && a) {
 } else if (cmd === 'portal' && (a === 'connect' || a === 'status' || a === 'disconnect')) {
   // `portal connect` is the principal's sign-in; `portal connect tina` is Tina's own portal account.
   try {
-    if (b && b !== 'tina' && b !== 'principal') throw new Error('Use: portal connect|status|disconnect [tina]');
+    const {staffPortalsFromEnv} = await import('./portal/staff.js');
+    // A member of staff's own sign-in is named by their id, or `user:<id>` when the id is "tina" or "principal".
+    const staffUser = b && (b.startsWith('user:') ? org.users.find((u) => u.id === b.slice(5)) : b !== 'tina' && b !== 'principal' ? org.users.find((u) => u.id === b) : undefined);
+    if (b && b !== 'tina' && b !== 'principal' && !(a === 'disconnect' && staffUser && staffUser.role !== 'principal')) throw new Error(a === 'disconnect' ? `No member of staff with the id "${b}". Use: portal disconnect [tina|<userId>]` : 'Use: portal connect|status [tina]   (staff connect their own account by asking Tina to "connect my portal")');
     const one = (who: 'principal' | 'tina') => { const p = portalFromEnv(process.env, who); if (!p) throw new Error('PORTAL_MCP_URL is not set. Put the portal\'s MCP address in tina/.env (see .env.example).'); return p; };
-    if (a === 'status') for (const who of b ? [b as 'principal' | 'tina'] : ['principal', 'tina'] as const) console.log(`${who === 'tina' ? 'As Tina herself' : 'As the principal'}: ${one(who).status().detail}`);
-    else if (a === 'disconnect') console.log(one(b === 'tina' ? 'tina' : 'principal').disconnect());
+    if (a === 'status') {
+      for (const who of b ? [b as 'principal' | 'tina'] : ['principal', 'tina'] as const) console.log(`${who === 'tina' ? 'As Tina herself' : 'As the principal'}: ${one(who).status().detail}`);
+      if (!b) {
+        const staff = staffPortalsFromEnv(() => org);
+        const list = staff?.connected() ?? [];
+        console.log(staff ? `Staff who connected their own account: ${list.length}${list.map((u) => `\n  ${u.id} | ${u.name} | since ${u.since}`).join('')}` : 'Staff cannot connect their own account until TINA_PUBLIC_URL is set.');
+      }
+    } else if (a === 'disconnect' && staffUser) {
+      const staff = staffPortalsFromEnv(() => org);
+      if (!staff) throw new Error('PORTAL_MCP_URL and TINA_PUBLIC_URL must be set in tina/.env.');
+      console.log(`${staffUser.name} (${staffUser.id}): ${staff.disconnect(staffUser, {id: 'admin', role: 'admin'}, 'admin')}`);
+    } else if (a === 'disconnect') console.log(one(b === 'tina' ? 'tina' : 'principal').disconnect());
     else {
       const portal = one(b === 'tina' ? 'tina' : 'principal');
       const url = await portal.beginConnect();
@@ -86,5 +99,5 @@ if (cmd === 'pair' && a) {
 } else if (cmd === 'retry') {
   console.log(`Queued again: ${retryFailed().map((d) => d.id).join(', ') || 'none'}`);
 } else {
-  console.log('Usage:\n  npm run admin -- pair <userId>\n  npm run admin -- link email <address> <userId>\n  npm run admin -- staff import <file.csv>       add many people at once; each line: email,name,role\n  npm run admin -- staff list\n  npm run admin -- outbox [all]                  list messages awaiting approval or sending\n  npm run admin -- approve <id…|all>\n  npm run admin -- cancel <id…|all>\n  npm run admin -- retry                         resend failed messages\n  npm run admin -- portal connect|status|disconnect          the principal\'s TCS portal sign-in\n  npm run admin -- portal connect|status|disconnect tina     Tina\'s own portal account, for general look-ups\n  npm run admin -- google connect [--loopback]|status|disconnect   Tina\'s own Google account');
+  console.log('Usage:\n  npm run admin -- pair <userId>\n  npm run admin -- link email <address> <userId>\n  npm run admin -- staff import <file.csv>       add many people at once; each line: email,name,role\n  npm run admin -- staff list\n  npm run admin -- outbox [all]                  list messages awaiting approval or sending\n  npm run admin -- approve <id…|all>\n  npm run admin -- cancel <id…|all>\n  npm run admin -- retry                         resend failed messages\n  npm run admin -- portal connect|status|disconnect          the principal\'s TCS portal sign-in\n  npm run admin -- portal connect|status|disconnect tina     Tina\'s own portal account, for general look-ups\n  npm run admin -- portal disconnect <userId>                a member of staff\'s own portal sign-in (they connect it by asking Tina)\n  npm run admin -- google connect [--loopback]|status|disconnect   Tina\'s own Google account');
 }

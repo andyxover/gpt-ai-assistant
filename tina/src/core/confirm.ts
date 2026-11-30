@@ -38,6 +38,8 @@ export function pendingFooter(actions: Action[]): string {
 export function createPending(ctx: TurnCtx, now: () => number = Date.now): Pending {
   const {user, channel = 'local'} = ctx;
   const proposed: Action[] = [];
+  // Staff who connected their own portal account confirm their own changes; the wording follows who is asking.
+  const who = user.role === 'principal' ? 'the principal' : 'the person you are talking to';
   const executors = new Map<Via, Executor[]>();
   const log = (tool: string, args: unknown, ok: boolean, detail: string) => audit({at: new Date(now()).toISOString(), user: user.id, role: user.role, tool: `${channel}:${tool}`, args, ok, ...(ok ? {result: detail.slice(0, 300)} : {error: detail.slice(0, 300)})});
   const refuse = (tool: string, id: string, why: string): ToolResult => { log(tool, {action: id}, false, why); return {text: why, isError: true}; };
@@ -57,28 +59,28 @@ export function createPending(ctx: TurnCtx, now: () => number = Date.now): Pendi
     propose: (v, tool, args) => {
       const a = propose({via: v, userId: user.id, role: user.role, tool, args, turnId: ctx.turnId}, now());
       proposed.push(a);
-      return {text: `NOT DONE YET. This was saved as pending action ${a.id}: ${tool} ${compact(a.args, 2000)}.\nNow tell the principal exactly what would be changed, in plain words with every detail above, and ask for a clear yes. Do not say or imply it has been done. When they confirm in their next message, call confirm_action with id "${a.id}"; if they decline, call cancel_action. It lapses at ${clock(a.expiresAt)} Taipei time.`};
+      return {text: `NOT DONE YET. This was saved as pending action ${a.id}: ${tool} ${compact(a.args, 2000)}.\nNow tell ${who} exactly what would be changed, in plain words with every detail above, and ask for a clear yes. Do not say or imply it has been done. When they confirm in their next message, call confirm_action with id "${a.id}"; if they decline, call cancel_action. It lapses at ${clock(a.expiresAt)} Taipei time.`};
     },
     tools: () => (executors.size ? [{
       name: 'confirm_action', title: 'Carry out a confirmed change', write: true, input: {id: z.string().describe('the action number, e.g. A003')},
-      description: 'Carries out a pending change. Use it only when the principal, in a message after the one where the action was prepared, has clearly said yes to that specific action. It is refused in the same message in which the action was prepared.',
+      description: `Carries out a pending change. Use it only when ${who}, in a message after the one where the action was prepared, has clearly said yes to that specific action. It is refused in the same message in which the action was prepared.`,
       run: async ({id}: {id: string}): Promise<ToolResult> => {
         const a = mine('confirm_refused', id);
         if (!('status' in a)) return a;
-        if (a.turnId === ctx.turnId) return refuse(`${a.via}:confirm_refused`, a.id, `Action ${a.id} was prepared during this same message, so it cannot be carried out yet. Read it back to the principal and wait for their reply.`);
+        if (a.turnId === ctx.turnId) return refuse(`${a.via}:confirm_refused`, a.id, `Action ${a.id} was prepared during this same message, so it cannot be carried out yet. Read it back to ${who} and wait for their reply.`);
         const runners = executors.get(a.via);
         if (!runners) return refuse(`${a.via}:confirm_refused`, a.id, `Action ${a.id} cannot be carried out right now because Tina is not connected to ${a.via === 'google' ? 'Google' : 'the portal'}. Nothing was changed.`);
         setAction(a.id, {status: 'running', decidedAt: now()}); // marked first, so it can never run twice
-        log(`${a.via}:confirmed`, {action: a.id, tool: a.tool, args: a.args}, true, 'confirmed by the principal');
+        log(`${a.via}:confirmed`, {action: a.id, tool: a.tool, args: a.args}, true, user.role === 'principal' ? 'confirmed by the principal' : 'confirmed by the person who prepared it');
         let r: ToolResult | undefined;
         try { for (const run of runners) if ((r = await run(a))) break; } catch (e) { r = {text: e instanceof Error ? e.message : String(e), isError: true}; }
         r ??= {text: `Tina does not know how to carry out "${a.tool}".`, isError: true};
         setAction(a.id, {status: r.isError ? 'failed' : 'done', note: r.isError ? r.text.slice(0, 300) : undefined});
-        return r.isError ? {text: `Action ${a.id} did not go through. Tell the principal it may not have been applied and should be checked before trying again.\n${r.text}`, isError: true} : {text: `Action ${a.id} was carried out.\n${r.text}`};
+        return r.isError ? {text: `Action ${a.id} did not go through. Tell ${who} it may not have been applied and should be checked before trying again.\n${r.text}`, isError: true} : {text: `Action ${a.id} was carried out.\n${r.text}`};
       },
     }, {
       name: 'cancel_action', title: 'Cancel a pending change', write: true, input: {id: z.string().describe('the action number, e.g. A003')},
-      description: 'Cancels a pending change that the principal declined or no longer wants. Nothing is changed anywhere.',
+      description: `Cancels a pending change that ${who} declined or no longer wants. Nothing is changed anywhere.`,
       run: async ({id}: {id: string}): Promise<ToolResult> => {
         const a = mine('cancel_refused', id);
         if (!('status' in a)) return a;
@@ -90,7 +92,7 @@ export function createPending(ctx: TurnCtx, now: () => number = Date.now): Pendi
     note: () => {
       if (!executors.size) return '';
       const waiting = pendingFor(user.id, now());
-      return waiting.length ? `Pending actions awaiting the principal's yes: ${waiting.map((a) => `${a.id} ${a.tool} ${compact(a.args, 300)} (lapses ${clock(a.expiresAt)})`).join('; ')}.` : 'No change is waiting for confirmation.';
+      return waiting.length ? `Pending actions awaiting ${user.role === 'principal' ? 'the principal\'s' : 'this person\'s'} yes: ${waiting.map((a) => `${a.id} ${a.tool} ${compact(a.args, 300)} (lapses ${clock(a.expiresAt)})`).join('; ')}.` : 'No change is waiting for confirmation.';
     },
   };
 }

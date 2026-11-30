@@ -10,7 +10,8 @@ import {frontDesk} from '../frontdesk.js';
 import type {Google} from '../google/client.js';
 import {googleSkill} from '../google/skill.js';
 import type {Portal} from '../portal/client.js';
-import {portalSkill} from '../portal/skill.js';
+import {portalSkill, staffPortalSkill} from '../portal/skill.js';
+import type {StaffPortals} from '../portal/staff.js';
 import {type TinaTool, buildSkills} from '../skills.js';
 import {ROOT} from '../store.js';
 import type {Org, User} from '../types.js';
@@ -37,7 +38,7 @@ const CHANNEL_NOTE: Record<Channel, string> = {
   email: 'They emailed you. Reply as a concise letter: greeting, the point first, any necessary list, and your sign-off. No Markdown syntax.',
 };
 
-export interface AgentInput { org: Org; user: User; channel: Channel; text: string; subject?: string; attachments: Attachment[]; history: Turn[]; /** the TCS portal signed in as the principal, if connected; only the principal's messages ever use it */ portal?: Portal; /** the TCS portal signed in as Tina herself, used for general look-ups */ portalTina?: Portal; /** Tina's own Google account */ google?: Google }
+export interface AgentInput { org: Org; user: User; channel: Channel; text: string; subject?: string; attachments: Attachment[]; history: Turn[]; /** the TCS portal signed in as the principal, if connected; only the principal's messages ever use it */ portal?: Portal; /** the TCS portal signed in as Tina herself, used for general look-ups */ portalTina?: Portal; /** Tina's own Google account */ google?: Google; /** each member of staff's own portal sign-in; a person's messages only ever use their own */ staffPortals?: StaffPortals }
 export interface AgentOutput { text: string; toolsUsed: string[]; stop: string; /** files to send with the reply */ files: OutFile[] }
 
 function toApiTools(tools: TinaTool[]): Anthropic.Tool[] {
@@ -81,11 +82,12 @@ export async function runAgent(client: ModelClient, i: AgentInput): Promise<Agen
   // One list of pending changes for the whole message, whichever system each change is for.
   const pending = createPending(ctx);
   const portal = await portalSkill(ctx, {principal: i.portal, tina: i.portalTina}, Date.now, pending);
+  const own = await staffPortalSkill(ctx, i.staffPortals, pending);
   const google = googleSkill(ctx, i.google, pending);
   const desk = frontDesk(ctx, i.google, pending);
-  const tools = [...buildSkills(ctx), ...buildOutboxTools(ctx), ...documentTools(ctx, files), ...desk.tools, ...google.tools, ...portal.tools, ...pending.tools()];
-  const notes = [desk.note, google.note, portal.note, pending.note()].filter(Boolean).join('\n');
-  const done = (text: string, stop: string): AgentOutput => ({text: text + pendingFooter(pending.proposed), toolsUsed, stop, files});
+  const tools = [...buildSkills(ctx), ...buildOutboxTools(ctx), ...documentTools(ctx, files), ...desk.tools, ...google.tools, ...portal.tools, ...own.tools, ...pending.tools()];
+  const notes = [desk.note, google.note, portal.note, own.note, pending.note()].filter(Boolean).join('\n');
+  const done = (text: string, stop: string): AgentOutput => ({text: text + own.notices.map((n) => `\n\n${n}`).join('') + pendingFooter(pending.proposed), toolsUsed, stop, files});
   const byName = new Map(tools.map((t) => [t.name, t]));
   const system: Anthropic.TextBlockParam[] = [
     {type: 'text', text: persona, cache_control: {type: 'ephemeral'}}, // stable prefix, cached across messages
