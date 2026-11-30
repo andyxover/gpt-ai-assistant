@@ -7,6 +7,7 @@ import {Email, parseEmail} from './channels/email.js';
 import {Teams, type TeamsActivity} from './channels/teams.js';
 import {Telegram} from './channels/telegram.js';
 import {type Deps, handle} from './core/router.js';
+import {CALLBACK_PATH, portalFromEnv} from './portal/client.js';
 import {type OutboundDeps, flush, tick} from './outbound.js';
 import {loadNotifyConfig, loadOrg} from './store.js';
 
@@ -19,9 +20,12 @@ const MAX_BODY = 1024 * 1024; // a Teams activity is small; files are fetched se
  *   Telegram  TELEGRAM_BOT_TOKEN                                  (long polling; no public URL needed)
  *   Teams     TEAMS_APP_ID + TEAMS_APP_PASSWORD + TEAMS_TENANT_ID (webhook at POST /webhooks/teams; needs public HTTPS)
  *   Email     EMAIL_ADDRESS + EMAIL_PASSWORD + EMAIL_IMAP_HOST + EMAIL_SMTP_HOST (IMAP polling)
+ * and, when PORTAL_MCP_URL is set, the TCS portal connection used for the principal's requests
+ * (the sign-in comes back to GET /oauth/portal/callback; needs public HTTPS).
  */
 const deps: Deps = {org: loadOrg(), model: new Anthropic(), adapters: {}, log};
 const started: string[] = [];
+try { deps.portal = portalFromEnv(); if (deps.portal) log(`Portal: ${deps.portal.status().detail}`); } catch (e) { log(`Portal disabled: ${e instanceof Error ? e.message : e}`); }
 
 if (env.TELEGRAM_BOT_TOKEN) {
   const tg = new Telegram(env.TELEGRAM_BOT_TOKEN);
@@ -69,6 +73,16 @@ if (env.EMAIL_ADDRESS && env.EMAIL_PASSWORD && env.EMAIL_IMAP_HOST && env.EMAIL_
 const port = Number(env.PORT ?? 8787);
 createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/healthz') { res.writeHead(200, {'content-type': 'application/json'}); res.end(JSON.stringify({ok: true, channels: started})); return; }
+  const url = new URL(req.url ?? '/', 'http://tina.invalid');
+  if (req.method === 'GET' && url.pathname === CALLBACK_PATH && deps.portal) {
+    // The address is public, so the page says only what happened and never echoes anything from the request.
+    void deps.portal.completeCallback(url.searchParams).then((r) => r, (e) => ({ok: false, message: `The connection could not be completed: ${e instanceof Error ? e.message : e}`})).then((r) => {
+      log(`[portal] sign-in ${r.ok ? 'completed' : 'not completed'}`);
+      res.writeHead(r.ok ? 200 : 400, {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer'});
+      res.end(`${r.message}\n\nYou can close this window.`);
+    });
+    return;
+  }
   if (req.method === 'POST' && req.url === '/webhooks/teams' && teams) {
     const chunks: Buffer[] = []; let size = 0;
     req.on('data', (c: Buffer) => { size += c.length; if (size > MAX_BODY) { res.writeHead(413); res.end(); req.destroy(); } else chunks.push(c); });

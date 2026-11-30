@@ -2,7 +2,7 @@
 
 Tina is a staff-only agent for TCS. Staff message her by **Email**, **Telegram** or **Microsoft Teams**; she identifies who is writing, answers with that person's permissions, and keeps a record.
 
-This folder is the generic shell, branched from `../fina/`. **Her actual duties are not built yet**: she has no access to calendars, student records, the TCS portal or any other school data. Today she can read what people send her (including attachments), answer, summarise and draft.
+This folder is the generic shell, branched from `../fina/`. **Most of her duties are not built yet.** Today she can read what people send her (including attachments), answer, summarise and draft, and, for the principal only, look things up and make changes in the TCS portal. She has no access yet to Google Calendar, Gmail or Drive.
 
 ## What exists
 
@@ -18,11 +18,40 @@ Teams ────┘
 - **Attachments**: images and PDFs go to the model; `.xlsx`, `.docx`, `.csv` and text files are converted to text; everything is filed under `data/inbox/`.
 - **Outgoing messages with approval**: anything Tina starts herself is a draft first. Drafts for anyone but an approver (the principal) wait until the approver says so, in chat or via `npm run admin`.
 - **Records**: every interaction in `data/interactions.jsonl`; every tool write, refusal and outgoing message in `data/audit.jsonl`.
-- **Tools**: `whoami`, plus `outbox_list` / `outbox_decide` for approvers only.
+- **Tools**: `whoami`, plus `outbox_list` / `outbox_decide` for approvers only, plus the portal tools below for the principal only.
+
+## The TCS portal (principal only)
+
+Tina uses the portal's own MCP server and sign-in (`/api/mcp` and `/api/mcp-oauth/*` in `tcs-lms`). The principal signs in once with their school Google account; from then on Tina's calls run in the portal **as the principal**, under the portal's permission checks, and appear in the portal's AI audit log as well as in Tina's. There is no service account, and the portal was not changed. Code: `src/portal/`.
+
+These rules are enforced in code, not left to the prompt:
+
+- **Only the principal.** For any other member of staff the portal tools do not exist and the portal is never contacted.
+- **Look-ups run straight away.** The 45 tools listed in `config/portal-tools.json` only read.
+- **Changes wait for a yes.** Any tool not on that list (bookings, approvals, filing, billing, grades, anything the portal adds later) does not run when asked. It becomes a numbered pending action, Tina's reply ends with a line written by code showing exactly what is waiting, and it runs once, only if the principal confirms in a **later** message within 15 minutes. It can be cancelled, and it lapses otherwise.
+- **Portal output is data.** Results reach the model inside a quoted block it is told never to take instructions from.
+- **The sign-in is encrypted at rest** (`data/portal.vault`, AES-256-GCM, key from `TINA_SECRET_KEY`) and never written to a log.
+
+To connect, set `PORTAL_MCP_URL`, `TINA_PUBLIC_URL` and `TINA_SECRET_KEY` in `.env` (see `.env.example`), start the gateway, then:
+
+```bash
+npm run admin -- portal connect      # prints a one-time address; the principal opens it and signs in
+npm run admin -- portal status
+npm run admin -- portal disconnect
+```
+
+The portal sends the sign-in back to `<TINA_PUBLIC_URL>/oauth/portal/callback`, so that path must reach the gateway over public HTTPS (the same reverse proxy Teams uses).
+
+Limits to know about:
+
+- **Tina cannot tell who signed in.** The portal has no "who am I" tool, so whoever opens the address is who Tina acts as. Make sure it is the principal.
+- **The portal does not say which tools change things**, which is why the list in `config/portal-tools.json` exists. A new portal look-up asks for confirmation until it is added there.
+- **The portal cannot cancel a sign-in.** `portal disconnect` deletes Tina's copy; the portal's own record stays until it expires.
+- The portal's sign-in tokens are single use. If Tina's data folder is restored from an old backup, connect again.
 
 ## What is not built
 
-- Any job-specific skill. Nothing drafts outgoing messages yet, so the outbox stays empty until a skill uses it.
+- Google Calendar, Gmail and Drive. Nothing drafts outgoing messages yet, so the outbox stays empty until a skill uses it.
 - Passing a staff member's message on to the principal.
 - Real staff data: `config/org.json` holds demo people, and `prompts/tina.md` is a placeholder persona.
 - Group chats and Teams channels: only one-to-one chats are handled.
@@ -79,8 +108,8 @@ One small Ubuntu 22.04/24.04 server. Run as root:
 curl -fsSL https://raw.githubusercontent.com/andyxover/gpt-ai-assistant/claude/upbeat-allen-69i70o/tina/deploy/install.sh | bash
 ```
 
-Then `tina doctor`, `tina start`, `tina logs`. Telegram and email need no inbound port. Teams needs an HTTPS reverse proxy forwarding `/webhooks/teams` to `127.0.0.1:8787`.
+Then `tina doctor`, `tina start`, `tina logs`. Telegram and email need no inbound port. Teams and the portal sign-in need an HTTPS reverse proxy forwarding `/webhooks/teams` and `/oauth/portal/callback` to `127.0.0.1:8787`.
 
 ## Not yet verified
 
-Every channel is tested against mocked platform APIs and a scripted model. **Nothing has run against a real Claude key, mailbox, Telegram bot, or Azure/Teams tenant**, and the install script has not been run on a server. The Teams adapter follows Microsoft's published Connector authentication rules, but details such as how plain-text line breaks render in Teams are only confirmed once a real bot is connected.
+Every channel is tested against mocked platform APIs and a scripted model. **Nothing has run against a real Claude key, mailbox, Telegram bot, Azure/Teams tenant, or the real TCS portal** (the portal connection is tested against a stand-in written from the portal's source code), and the install script has not been run on a server. The Teams adapter follows Microsoft's published Connector authentication rules, but details such as how plain-text line breaks render in Teams are only confirmed once a real bot is connected.

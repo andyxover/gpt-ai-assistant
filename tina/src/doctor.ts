@@ -5,7 +5,9 @@ import {pathToFileURL} from 'node:url';
 import {Teams} from './channels/teams.js';
 import {Telegram} from './channels/telegram.js';
 import {linkCount} from './core/identity.js';
-import {DATA_DIR, loadNotifyConfig, loadOrg} from './store.js';
+import {Portal} from './portal/client.js';
+import {secretKey} from './portal/vault.js';
+import {DATA_DIR, loadNotifyConfig, loadOrg, loadPortalReadTools} from './store.js';
 
 /** One line of the setup report. `skip` means that piece is simply not configured. */
 export interface Check { name: string; status: 'ok' | 'fail' | 'warn' | 'skip'; detail: string }
@@ -39,6 +41,8 @@ export interface Probes {
   teams(): Promise<string>;
   imap(): Promise<{unseen: number; authserv?: string}>;
   smtp(): Promise<void>;
+  /** reaches the portal and, when signed in, lists its tools */
+  portal?(): Promise<{server: string; connected: boolean; detail: string; tools?: string[]}>;
 }
 
 export async function runChecks(env: Env, probe: Probes): Promise<Check[]> {
@@ -78,6 +82,23 @@ export async function runChecks(env: Env, probe: Probes): Promise<Check[]> {
       else add('Email sender check', 'ok', `Stamped by ${r.authserv}, matching the setting`);
     } catch (e) { add('Email receiving', 'fail', explain(e)); }
     try { await probe.smtp(); add('Email sending', 'ok', 'Signed in'); } catch (e) { add('Email sending', 'fail', explain(e)); }
+  }
+  if (!env.PORTAL_MCP_URL) add('Portal', 'skip', 'PORTAL_MCP_URL not set');
+  else {
+    let keyOk = true;
+    try { secretKey(env.TINA_SECRET_KEY); } catch (e) { keyOk = false; add('Portal key', 'fail', e instanceof Error ? e.message : String(e)); }
+    if (!/^https:\/\//.test(env.TINA_PUBLIC_URL ?? '')) add('Portal sign-in address', 'fail', 'TINA_PUBLIC_URL must be Tina\'s public https address (for example https://tina.example.org). The portal sends the principal\'s sign-in back to it.');
+    if (keyOk && probe.portal) {
+      try {
+        const r = await probe.portal();
+        if (!r.connected) add('Portal', 'warn', `Reached ${r.server}. ${r.detail} Connect with: npm run admin -- portal connect`);
+        else {
+          const read = loadPortalReadTools();
+          const tools = r.tools ?? [];
+          add('Portal', 'ok', `Reached ${r.server}. ${r.detail} ${tools.length} tools: ${tools.filter((t) => read.has(t)).length} run straight away as look-ups, ${tools.filter((t) => !read.has(t)).length} need the principal's confirmation.`);
+        }
+      } catch (e) { add('Portal', 'fail', e instanceof Error ? e.message : String(e)); }
+    }
   }
   return out;
 }
@@ -122,6 +143,12 @@ async function main(): Promise<void> {
       } finally { lock.release(); await imap.logout(); }
     },
     smtp: async () => { await transport().verify(); },
+    portal: async () => {
+      const p = new Portal({mcpUrl: env.PORTAL_MCP_URL!, publicUrl: env.TINA_PUBLIC_URL, key: secretKey(env.TINA_SECRET_KEY)});
+      const info = await p.initialize();
+      const s = p.status();
+      return {server: `${info.name} ${info.version}`.trim(), connected: s.state === 'connected', detail: s.detail, tools: s.state === 'connected' ? (await p.listTools(true)).map((t) => t.name) : undefined};
+    },
   });
   console.log(reportText(checks));
   if (flag === '--send-test' && target) {

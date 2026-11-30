@@ -7,6 +7,8 @@ export interface TinaTool {
   name: string; title: string; description: string; write: boolean;
   /** zod raw shape; empty object for no arguments */
   input: z.ZodRawShape;
+  /** a ready-made JSON Schema, for tools defined elsewhere (the portal); when set it is used instead of `input` */
+  schema?: Record<string, unknown>;
   run: (args: any) => ToolResult | Promise<ToolResult>;
 }
 /** Who a tool runs for. The user is the verified sender; a tool never takes "who am I" as an argument. */

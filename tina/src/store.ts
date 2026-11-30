@@ -15,6 +15,9 @@ export const loadOrg = (): Org => readJson<Org>(join(CONFIG_DIR, 'org.json'));
 export interface NotifyConfig { approval: 'required' | 'auto'; approverRoles: string[]; channelPreference: string[] }
 export const loadNotifyConfig = (): NotifyConfig => readJson<NotifyConfig>(join(CONFIG_DIR, 'notifications.json'));
 
+/** Portal tools that only look things up. Anything not named here is treated as a change and needs the principal's confirmation. */
+export const loadPortalReadTools = (): Set<string> => new Set(readJson<{read: string[]}>(join(CONFIG_DIR, 'portal-tools.json')).read);
+
 export interface AuditEntry { at: string; user: string; role: string; tool: string; args: unknown; ok: boolean; result?: string; error?: string }
 /** Append-only audit trail: who asked, what was run, and what happened. */
 export function audit(e: AuditEntry): void {

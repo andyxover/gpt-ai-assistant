@@ -6,6 +6,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import {runAgent} from './core/agent.js';
 import {history, remember} from './core/conversations.js';
 import {registerFile} from './core/files.js';
+import {portalFromEnv} from './portal/client.js';
 import type {Attachment} from './core/types.js';
 import {loadOrg} from './store.js';
 import type {User} from './types.js';
@@ -27,6 +28,8 @@ if (!process.env.ANTHROPIC_API_KEY) { console.error('ANTHROPIC_API_KEY is not se
 
 let user: User = first;
 const client = new Anthropic();
+let portal: ReturnType<typeof portalFromEnv>;
+try { portal = portalFromEnv(); } catch (e) { console.log(`Portal not available: ${e instanceof Error ? e.message : e}\n`); }
 const rl = createInterface({input: process.stdin, output: process.stdout});
 let pending: Attachment[] = [];
 console.log(`You are ${user.name} (${user.id}). Type to talk to Tina; /file <path> attaches a file, /as <userId> switches person, /quit leaves.\n`);
@@ -50,7 +53,7 @@ for (;;) {
     continue;
   }
   try {
-    const out = await runAgent(client, {org, user, channel: 'local', text: line, attachments: pending, history: history(user.id)});
+    const out = await runAgent(client, {org, user, channel: 'local', text: line, attachments: pending, history: history(user.id), portal});
     remember(user.id, {role: 'user', text: `${line}${pending.length ? `\n[attachments: ${pending.map((a) => a.filename).join(', ')}]` : ''}`, at: new Date().toISOString(), channel: 'local'}, {role: 'assistant', text: out.text, at: new Date().toISOString(), channel: 'local'});
     console.log(`\nTina> ${out.text}\n${out.toolsUsed.length ? `      (used: ${out.toolsUsed.join(', ')})\n` : ''}`);
   } catch (e) {
