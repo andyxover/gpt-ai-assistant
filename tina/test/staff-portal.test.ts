@@ -33,16 +33,23 @@ const now = () => clock;
 const fake = fakePortal(now, ORIGIN);
 const mk = (profile: 'principal' | 'tina') => new Portal({profile, mcpUrl: `${ORIGIN}/api/mcp`, publicUrl: PUBLIC, key: KEY, http: fake.http, now});
 const asPrincipal = mk('principal'); const asTina = mk('tina');
-const staff = new StaffPortals({mcpUrl: `${ORIGIN}/api/mcp`, publicUrl: PUBLIC, key: KEY, org: () => org, http: fake.http, now});
+const staff = new StaffPortals({mcpUrl: `${ORIGIN}/api/mcp`, publicUrl: PUBLIC, key: KEY, org: () => org, http: fake.http, now, profiles: {principal: asPrincipal, tina: asTina}});
 
-const get = (u: string) => staff.http('GET', new URL(u));
+/** The cookie a browser keeps from an answer, as it would send it back. */
+const cookieFrom = (a: any): string => String(a?.headers?.['set-cookie'] ?? '').split(';')[0];
+const get = (u: string, cookie?: string) => staff.http('GET', new URL(u), undefined, cookie);
 const press = (u: string) => staff.http('POST', new URL(START_PATH, PUBLIC), new URLSearchParams({t: new URL(u).searchParams.get('t')!}));
-/** What a person's browser does with a link from Tina: open it, press Continue, sign in at the portal, come back. */
+const decide = (state: string, what: 'connect' | 'cancel', cookie?: string) => staff.http('POST', new URL(CALLBACK_PATH, PUBLIC), new URLSearchParams({state, do: what}), cookie);
+const tokenCalls = () => fake.state.requests.filter((r: string) => r === 'POST /api/mcp-oauth/token').length;
+/** What a person's browser does with a link from Tina: open it, press Continue, sign in at the portal, come back, press Connect. */
 async function connect(link: string, email: string) {
   const go = await press(link);
   assert.equal(go!.status, 303);
+  const cookie = cookieFrom(go);
   const back = fake.signIn(go!.headers.location, email);
-  return get(`${PUBLIC}${CALLBACK_PATH}?${back}`);
+  const asked = await get(`${PUBLIC}${CALLBACK_PATH}?${back}`, cookie);
+  assert.equal(asked!.status, 200); assert.match(asked!.body, /Connect this account\?/);
+  return decide(back.get('state')!, 'connect', cookie);
 }
 const ask = async (user: typeof amy, text: string, script: any[]) => {
   const model = fakeModel(script);
@@ -119,28 +126,43 @@ test('Connecting: Tina\'s page names the person, Continue uses the link up, and 
   assert.equal((await press(linkA))!.status, 410, 'a link works once');
   assert.equal((await get(linkA))!.status, 410);
 
+  // Continue ties the sign-in to this browser with a cookie the page's scripts cannot read
+  assert.match(goA!.headers['set-cookie'], /^__Host-tina_portal=[\w-]{40,}; Path=\/; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/);
+  const cookieA = cookieFrom(goA); const cookieB = cookieFrom(goB);
+  assert.notEqual(cookieA, cookieB);
+  assert.ok(!readFileSync(join(DATA, 'portal-starts.json'), 'utf8').includes(cookieA.split('=')[1]), 'only a hash of the cookie is kept');
+
   // Bo's state cannot finish Amy's sign-in: a code obtained for Amy's sign-in, sent back under Bo's state, connects nobody as Amy
   const backA = fake.signIn(goA!.headers.location, AMY);
   const backB = fake.signIn(goB!.headers.location, BO);
-  const crossed = await get(`${PUBLIC}${CALLBACK_PATH}?${new URLSearchParams({code: backA.get('code')!, state: backB.get('state')!})}`);
+  const crossedAsk = await get(`${PUBLIC}${CALLBACK_PATH}?${new URLSearchParams({code: backA.get('code')!, state: backB.get('state')!})}`, cookieB);
+  assert.equal(crossedAsk!.status, 200); assert.match(crossedAsk!.body, /will be connected to Tina for <span class="who">Bo &lt;script&gt;/);
+  const crossed = await decide(backB.get('state')!, 'connect', cookieB);
   assert.equal(crossed!.status, 400);
-  assert.match(crossed!.body, /Nothing was connected for Bo &lt;script&gt;/);
+  assert.match(crossed!.body, /Nothing was connected for <span class="who">Bo &lt;script&gt;/);
   assert.equal(staff.for(amy).connected(), false);
   assert.equal(staff.for(bo).connected(), false);
-  // a state nobody is waiting for is not a member of staff's sign-in at all
-  assert.equal(await get(`${PUBLIC}${CALLBACK_PATH}?code=x&state=unknown`), undefined);
-  // and the principal's own callback is not taken over by the staff pages
+  // a state nobody is waiting for connects nothing
+  assert.equal((await get(`${PUBLIC}${CALLBACK_PATH}?code=x&state=unknown`, cookieA))!.status, 400);
+  // and a portal address that did not come from Tina's own page (no Continue was pressed for it) is refused by the pages
   const pUrl = await asPrincipal.beginConnect();
-  assert.equal(await get(`${PUBLIC}${CALLBACK_PATH}?${fake.signIn(pUrl)}`), undefined);
-  assert.equal((await asPrincipal.completeCallback(fake.signIn(pUrl))).ok, true);
+  assert.equal((await get(`${PUBLIC}${CALLBACK_PATH}?${fake.signIn(pUrl)}`, cookieA))!.status, 400);
+  asPrincipal.abandon(new URL(pUrl).searchParams.get('state'));
 
   // Bo's state was used up by the crossed attempt (and so was that code, as at the real portal); Amy's own
   // sign-in is untouched and still good, once
   const backA2 = fake.signIn(goA!.headers.location, AMY);
-  const done = await get(`${PUBLIC}${CALLBACK_PATH}?${backA2}`);
+  const before = tokenCalls();
+  const asked = await get(`${PUBLIC}${CALLBACK_PATH}?${backA2}`, cookieA);
+  assert.equal(asked!.status, 200); assert.match(asked!.body, new RegExp(`will be connected to Tina for <span class="who">${amy.name}</span>`));
+  assert.equal(tokenCalls(), before, 'nothing is exchanged with the portal until Connect is pressed');
+  assert.equal(staff.for(amy).connected(), false);
+  const done = await decide(backA2.get('state')!, 'connect', cookieA);
   assert.equal(done!.status, 200);
   assert.match(done!.body, new RegExp(`Tina will now answer <span class="who">${amy.name}</span>`));
-  assert.equal((await get(`${PUBLIC}${CALLBACK_PATH}?${backA2}`)), undefined, 'the callback works once');
+  assert.match(done!.headers['set-cookie'], /^__Host-tina_portal=; Path=\/; Max-Age=0;/);
+  assert.equal((await get(`${PUBLIC}${CALLBACK_PATH}?${backA2}`, cookieA))!.status, 400, 'the callback works once');
+  assert.equal((await decide(backA2.get('state')!, 'connect', cookieA))!.status, 400);
   assert.equal(staff.for(amy).connected(), true);
   assert.deepEqual(staff.connected().map((u) => u.id), [amy.id]);
   // her sign-in has its own encrypted file, and no token is readable in the data directory
@@ -258,4 +280,64 @@ test('Setup check: one line says how many staff have connected their own account
   const line = cs.find((c: any) => c.name === 'Portal as staff')!;
   assert.equal(line.status, 'ok');
   assert.match(line.detail, /2 of 46 staff have connected their own portal account/);
+});
+
+test('A passed-on portal address connects nothing: the sign-in must come back in the browser that pressed Continue', async () => {
+  // Bo presses Continue on his own link, keeps the portal's address, and gets the principal to sign in at it.
+  // The principal's browser never pressed Continue, so it carries no cookie (or some other one).
+  staff.disconnect(bo);
+  const tokens = () => fake.state.issued.length;
+  for (const victimCookie of [undefined, '__Host-tina_portal=not-the-one', cookieFrom(await press(staff.issueLink(amy).url))]) {
+    const go = await press(staff.issueLink(bo).url);
+    const mine = cookieFrom(go);
+    const back = fake.signIn(go!.headers.location, 'principal@tcs.test');
+    const issued = tokens(); const calls = tokenCalls();
+    const refused = await get(`${PUBLIC}${CALLBACK_PATH}?${back}`, victimCookie);
+    assert.equal(refused!.status, 400);
+    assert.match(refused!.body, /started in a different browser/);
+    assert.ok(!/Connect this account/.test(refused!.body));
+    assert.equal((await decide(back.get('state')!, 'connect', victimCookie))!.status, 400);
+    // the sign-in is over for good: not even Bo's own browser can finish it with the code the principal's sign-in produced
+    assert.equal((await get(`${PUBLIC}${CALLBACK_PATH}?${back}`, mine))!.status, 400);
+    assert.equal((await decide(back.get('state')!, 'connect', mine))!.status, 400);
+    assert.equal(staff.for(bo).expects(back.get('state')), false);
+    assert.equal(tokenCalls(), calls, 'the code was never exchanged');
+    assert.equal(tokens(), issued);
+    assert.equal(staff.for(bo).connected(), false);
+    assert.ok(!existsSync(join(DATA, `${userVault(bo.id)}.vault`)) || !readVault<any>(KEY, userVault(bo.id)).tokens);
+  }
+  assert.ok(auditLog().some((e) => e.user === bo.id && e.tool === 'portal:connect' && e.ok === false && /different browser/.test(e.error)));
+});
+
+test('The principal\'s and Tina\'s own sign-ins go through the same pages, and Cancel connects nothing', async () => {
+  for (const [who, portal, email, names] of [['principal', asPrincipal, 'principal@tcs.test', new RegExp(`the principal, ${principal.name}`)], ['tina', asTina, 'tina@tcs.test', /Tina herself/]] as const) {
+    portal.disconnect();
+    const link = staff.issueProfileLink(who).url;
+    assert.ok(link.startsWith(`${PUBLIC}${START_PATH}?t=`), 'the administrator is given Tina\'s page, never the portal\'s address');
+    assert.match((await get(link))!.body, names);
+
+    // Cancel on the last page: nothing is exchanged and nothing is stored
+    const go1 = await press(link); const c1 = cookieFrom(go1);
+    const back1 = fake.signIn(go1!.headers.location, email);
+    assert.match((await get(`${PUBLIC}${CALLBACK_PATH}?${back1}`, c1))!.body, names);
+    const calls = tokenCalls();
+    const cancelled = await decide(back1.get('state')!, 'cancel', c1);
+    assert.equal(cancelled!.status, 400); assert.match(cancelled!.body, /nothing was connected/);
+    assert.equal(tokenCalls(), calls);
+    assert.equal(portal.connected(), false);
+    assert.equal((await decide(back1.get('state')!, 'connect', c1))!.status, 400, 'a cancelled sign-in cannot be revived');
+    assert.equal(portal.connected(), false);
+
+    // without the cookie it is refused, exactly as for staff
+    const go2 = await press(staff.issueProfileLink(who).url);
+    const back2 = fake.signIn(go2!.headers.location, email);
+    assert.match((await get(`${PUBLIC}${CALLBACK_PATH}?${back2}`))!.body, /started in a different browser/);
+    assert.equal(portal.connected(), false);
+
+    // the whole flow in one browser connects
+    const done = await connect(staff.issueProfileLink(who).url, email);
+    assert.equal(done!.status, 200); assert.match(done!.body, /Connected/);
+    assert.equal(portal.connected(), true);
+  }
+  assert.deepEqual(readdirSync(DATA).filter((f) => /^portal(-tina)?\.vault$/.test(f)).sort(), ['portal-tina.vault', 'portal.vault']);
 });

@@ -107,13 +107,15 @@ These rules are enforced in code, not left to the prompt:
 To connect, set `PORTAL_MCP_URL`, `TINA_PUBLIC_URL` and `TINA_SECRET_KEY` in `.env` (see `.env.example`), start the gateway, then:
 
 ```bash
-npm run admin -- portal connect           # prints a one-time address; the PRINCIPAL opens it and signs in
+npm run admin -- portal connect           # prints a one-time address to Tina's own page; the PRINCIPAL opens it, continues, signs in and presses Connect
 npm run admin -- portal connect tina      # optional: open it signed in as TINA's own school account
 npm run admin -- portal status
 npm run admin -- portal disconnect [tina]
 ```
 
 Staff connect their own account from their chat with Tina, not from here (next section).
+
+**Every portal sign-in is tied to the browser that started it.** The address `portal connect` prints, and the link Tina gives a member of staff, both open a page of Tina's own (`/oauth/portal/start`) that names who the connection is for. Pressing Continue there sets a cookie in that browser (only its hash is kept) and goes on to the portal. When the portal sends the browser back, the same cookie must come with it, and the page asks "Connect this account?" naming the person again; only pressing Connect exchanges anything with the portal. A sign-in that comes back in a different browser is refused and ended, so the portal's address cannot be passed to someone else (the principal, say) to capture their sign-in. One person does all of it in one browser: do not copy the address from the address bar to another device part-way.
 
 The portal sends the sign-in back to `<TINA_PUBLIC_URL>/oauth/portal/callback`, so that path must reach the gateway over public HTTPS (the same reverse proxy Teams uses).
 

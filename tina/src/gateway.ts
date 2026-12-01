@@ -34,7 +34,7 @@ try {
   deps.portal = portalFromEnv(env, 'principal'); deps.portalTina = portalFromEnv(env, 'tina');
   if (deps.portal) log(`Portal as the principal: ${deps.portal.status().detail}`);
   if (deps.portalTina) log(`Portal as Tina: ${deps.portalTina.status().detail}`);
-  deps.staffPortals = staffPortalsFromEnv(() => deps.org, env);
+  deps.staffPortals = staffPortalsFromEnv(() => deps.org, env, {principal: deps.portal, tina: deps.portalTina});
   if (deps.staffPortals) log(`Portal as staff themselves: ${deps.staffPortals.connected().length} connected`);
 } catch (e) { log(`Portal disabled: ${e instanceof Error ? e.message : e}`); }
 try { deps.google = googleFromEnv(env); if (deps.google) log(`Google: ${deps.google.status().detail}`); } catch (e) { log(`Google disabled: ${e instanceof Error ? e.message : e}`); }
@@ -86,38 +86,32 @@ const port = Number(env.PORT ?? 8787);
 createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/healthz') { res.writeHead(200, {'content-type': 'application/json'}); res.end(JSON.stringify({ok: true, channels: started})); return; }
   const url = new URL(req.url ?? '/', 'http://tina.invalid');
-  // Sign-ins coming back. These addresses are public, so each page says only what happened and never echoes the request.
-  const signIn = url.pathname === CALLBACK_PATH
-    // two portal sign-ins share one address; the one-time `state` says which of them this is
-    ? ([deps.portalTina, deps.portal].find((p) => p?.expects(url.searchParams.get('state'))) ?? deps.portal)
-    : url.pathname === GOOGLE_CALLBACK ? deps.google : undefined;
-  // A member of staff connecting their own portal account: Tina's page that names them, its Continue button, and
-  // the portal sending them back. Anything that is not one of these falls through to the routes below.
-  if ((url.pathname === START_PATH || url.pathname === CALLBACK_PATH) && deps.staffPortals && (req.method === 'GET' || (req.method === 'POST' && url.pathname === START_PATH))) {
-    const staff = deps.staffPortals;
-    const answer = (a: HttpAnswer) => { res.writeHead(a.status, a.headers); res.end(a.body); };
-    const failed = (e: unknown) => { log(`[portal] staff sign-in page failed: ${e instanceof Error ? e.message : e}`); if (!res.headersSent) { res.writeHead(500, {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store'}); res.end('Something went wrong. Ask Tina for a new link.'); } };
+  // Portal sign-ins (a member of staff's own, the principal's, Tina's own) all go through Tina's own pages: the page
+  // that names who the connection is for, its Continue button, the portal sending the browser back, and the Connect
+  // button. Each is tied to the browser that pressed Continue by a cookie, so a passed-on address connects nothing.
+  if (url.pathname === START_PATH || url.pathname === CALLBACK_PATH) {
+    const pages = deps.staffPortals;
+    if (!pages || (req.method !== 'GET' && req.method !== 'POST')) { res.writeHead(404); res.end(); return; }
+    const cookie = req.headers.cookie;
+    const answer = (a: HttpAnswer | undefined) => { if (!a) { res.writeHead(404); res.end(); return; } if (url.pathname === CALLBACK_PATH) log(`[portal] sign-in page ${a.status}`); res.writeHead(a.status, a.headers); res.end(a.body); };
+    const failed = (e: unknown) => { log(`[portal] sign-in page failed: ${e instanceof Error ? e.message : e}`); if (!res.headersSent) { res.writeHead(500, {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store'}); res.end('Something went wrong. Ask for a new link.'); } };
     if (req.method === 'POST') {
       const chunks: Buffer[] = []; let size = 0;
       req.on('data', (c: Buffer) => { size += c.length; if (size > 4096) { res.writeHead(413); res.end(); req.destroy(); } else chunks.push(c); });
-      req.on('end', () => { if (size <= 4096) void staff.http('POST', url, new URLSearchParams(Buffer.concat(chunks).toString('utf8'))).then((a) => answer(a ?? {status: 404, headers: {}, body: ''}), failed); });
+      req.on('end', () => { if (size <= 4096) void pages.http('POST', url, new URLSearchParams(Buffer.concat(chunks).toString('utf8')), cookie).then(answer, failed); });
       return;
     }
-    void staff.http('GET', url).then((a) => {
-      if (a) { if (url.pathname === CALLBACK_PATH) log(`[portal] staff sign-in ${a.status === 200 ? 'completed' : 'not completed'}`); answer(a); return; }
-      if (url.pathname === CALLBACK_PATH) finishSignIn(); else { res.writeHead(404); res.end(); }
-    }, failed);
+    void pages.http('GET', url, undefined, cookie).then(answer, failed);
     return;
   }
-  if (req.method === 'GET' && signIn) { finishSignIn(); return; }
-  function finishSignIn(): void {
-    if (!signIn) { res.writeHead(404); res.end(); return; }
-    const what = url.pathname === GOOGLE_CALLBACK ? 'google' : 'portal';
-    void signIn.completeCallback(url.searchParams).then((r) => r, (e) => ({ok: false, message: `The connection could not be completed: ${e instanceof Error ? e.message : e}`})).then((r) => {
-      log(`[${what}] sign-in ${r.ok ? 'completed' : 'not completed'}`);
+  // Google's sign-in coming back. This address is public, so the page says only what happened and never echoes the request.
+  if (req.method === 'GET' && url.pathname === GOOGLE_CALLBACK && deps.google) {
+    void deps.google.completeCallback(url.searchParams).then((r) => r, (e) => ({ok: false, message: `The connection could not be completed: ${e instanceof Error ? e.message : e}`})).then((r) => {
+      log(`[google] sign-in ${r.ok ? 'completed' : 'not completed'}`);
       res.writeHead(r.ok ? 200 : 400, {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer'});
       res.end(`${r.message}\n\nYou can close this window.`);
     });
+    return;
   }
   if (req.method === 'POST' && req.url === '/webhooks/teams' && teams) {
     const chunks: Buffer[] = []; let size = 0;

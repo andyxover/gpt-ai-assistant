@@ -136,6 +136,12 @@ export class Portal {
     return Boolean(p) && given.length === Buffer.from(p!.state).length && timingSafeEqual(given, Buffer.from(p!.state));
   }
 
+  /** Drop the sign-in in progress with this `state`, so the portal's answer to it can never be used. Changes nothing else. */
+  abandon(state: string | null): void {
+    if (!this.expects(state)) return;
+    this.save({...this.vault(), pending: undefined});
+  }
+
   async completeCallback(q: URLSearchParams): Promise<{ok: boolean; message: string}> {
     const v = this.vault();
     const p = v.pending;

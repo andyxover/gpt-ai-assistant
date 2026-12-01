@@ -51,11 +51,15 @@ if (cmd === 'pair' && a) {
       console.log(`${staffUser.name} (${staffUser.id}): ${staff.disconnect(staffUser, {id: 'admin', role: 'admin'}, 'admin')}`);
     } else if (a === 'disconnect') console.log(one(b === 'tina' ? 'tina' : 'principal').disconnect());
     else {
-      const portal = one(b === 'tina' ? 'tina' : 'principal');
-      const url = await portal.beginConnect();
-      console.log(b === 'tina'
-        ? `Open this address in a browser signed in as TINA'S OWN school Google account, and sign in to the portal as her.\nWhoever signs in is who the portal will record for Tina's general look-ups. It works once and expires in 10 minutes.\n\n${url}\n\nThe gateway must be running and reachable at ${portal.redirectUri} for the sign-in to finish.\nAfterwards: npm run admin -- portal status`
-        : `The PRINCIPAL must open this address in a browser and sign in with their own school Google account.\nWhoever signs in is who Tina will act as in the portal. It works once and expires in 10 minutes.\n\n${url}\n\nThe gateway must be running and reachable at ${portal.redirectUri} for the sign-in to finish.\nAfterwards: npm run admin -- portal status`);
+      const who = b === 'tina' ? 'tina' : 'principal';
+      const portal = one(who);
+      const pages = staffPortalsFromEnv(() => org);
+      if (!pages) throw new Error('TINA_PUBLIC_URL must be set to Tina\'s public https address in tina/.env. The portal sends the sign-in back to Tina there.');
+      const {url} = pages.issueProfileLink(who);
+      const rules = 'It opens a page of Tina\'s that says who the connection is for. The same person must press Continue, sign in at the portal, and press Connect, all in that one browser: a sign-in that comes back in a different browser is refused.\nThe link works once and expires in 10 minutes.';
+      console.log(who === 'tina'
+        ? `Open this address in a browser signed in as TINA'S OWN school Google account, and sign in to the portal as her.\nWhoever signs in is who the portal will record for Tina's general look-ups.\n${rules}\n\n${url}\n\nThe gateway must be running and reachable at ${portal.redirectUri} for the sign-in to finish.\nAfterwards: npm run admin -- portal status`
+        : `The PRINCIPAL must open this address in a browser and sign in with their own school Google account.\nWhoever signs in is who Tina will act as in the portal. Give the link to the principal only.\n${rules}\n\n${url}\n\nThe gateway must be running and reachable at ${portal.redirectUri} for the sign-in to finish.\nAfterwards: npm run admin -- portal status`);
     }
   } catch (e) { console.error(e instanceof Error ? e.message : e); process.exit(1); }
 } else if (cmd === 'google' && (a === 'connect' || a === 'status' || a === 'disconnect')) {
