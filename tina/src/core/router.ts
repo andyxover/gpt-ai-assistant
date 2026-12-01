@@ -35,6 +35,15 @@ export async function handle(deps: Deps, msg: Inbound): Promise<Outcome> {
   }
 
   let user = resolveUser(deps.org, msg.channel, msg.senderKey);
+  // A chat account that is already linked can be moved to another person with a fresh code from the
+  // administrator (a wrong first pairing, or a change of role). Anything that is not a valid code is an ordinary message.
+  const moved = user && msg.channel !== 'email' ? redeemCode(deps.org, msg.channel, msg.senderKey, msg.text) : undefined;
+  if (moved) {
+    store(msg, moved.id);
+    audit({at: msg.receivedAt, user: moved.id, role: moved.role, tool: `${msg.channel}:pair`, args: {senderKey: msg.senderKey, movedFrom: user!.id}, ok: true});
+    await adapter.send(msg, {text: `Linked. Hello ${moved.name}, I am Tina, the principal's assistant. You can message me here from now on.\n綁定完成，之後可以直接在這裡傳訊息給我。`});
+    return 'paired';
+  }
   if (!user) {
     const paired = msg.channel === 'email' ? undefined : redeemCode(deps.org, msg.channel, msg.senderKey, msg.text);
     store(msg, paired?.id);

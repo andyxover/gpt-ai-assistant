@@ -162,3 +162,19 @@ test('long replies are split at paragraph breaks', () => {
   assert.deepEqual(parts.map((p) => p.length), [122, 60]);
   assert.deepEqual(chunk('short', 100), ['short']);
 });
+
+test('Re-pairing: a linked chat account moves to another person with a fresh code; other six digits are an ordinary message', async () => {
+  const api = fakeHttp({});
+  const tg = new Telegram('TOKEN', api.http);
+  const model = fakeModel([say('That is not something I recognise.')]);
+  const deps = {org, model, adapters: {telegram: tg}};
+  const send = async (id: number, text: string) => handle(deps, (await tg.toInbound(tgUpdate(id, 888, {text}) as any))!);
+  link(org, 'telegram', '888', 'teacher.2');
+  assert.equal(await send(901, '123456'), 'answered'); // not a code anyone was given: just a message
+  assert.equal(resolveUser(org, 'telegram', '888')?.id, 'teacher.2');
+  const code = issueCode(org, 'principal');
+  assert.equal(await send(902, code), 'paired');
+  assert.equal(resolveUser(org, 'telegram', '888')?.id, 'principal');
+  assert.match(api.sent.at(-1)!.body.text, /Linked\. Hello Demo Principal/);
+  assert.equal(model.calls.length, 1, 'the code itself never reaches the model');
+});
